@@ -13,9 +13,26 @@ Prévisions météo par ville pour Jeedom, avec la même logique que le site
 
 ## Installation
 
-Plugin hors Market : copiez le dossier dans `plugins/meteoville` de Jeedom (ou installez-le depuis
-GitHub via *Plugins → Gestion des plugins → Sources GitHub*, identifiant `meteoville`), puis activez-le.
-Aucune dépendance : seulement PHP avec curl, déjà présent dans Jeedom.
+Plugin hors Market, installé depuis GitHub :
+
+1. *Réglages → Système → Configuration → onglet Mises à jour/Market*, section **GitHub** : activez-la et
+   sauvegardez (pas de jeton : le dépôt est public).
+2. *Plugins → Gestion des plugins → + Ajouter un plugin* :
+
+   | Champ | Valeur |
+   | --- | --- |
+   | Type de source | GitHub |
+   | ID logique du plugin | `meteoville` (exactement) |
+   | Utilisateur ou organisation | `ellipse2v` |
+   | Nom du dépôt | `jeedom-meteo` |
+   | Branche | `main` |
+
+3. Sauvegardez, attendez la fin de l'installation, rechargez la page, ouvrez **Météo Ville** et cliquez
+   sur **Activer**.
+4. Mises à jour : *Gestion des plugins → Météo Ville → Mettre à jour*.
+
+À la main : copiez le dossier dans `plugins/meteoville` de Jeedom, puis activez le plugin. Aucune
+dépendance : seulement PHP avec curl, déjà présent dans Jeedom.
 
 ## Ajouter une ville
 

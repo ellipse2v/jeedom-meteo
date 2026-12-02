@@ -31,5 +31,25 @@ php tests/live.php france amiens      # needs network access to the APIs
 
 ## Install on a Jeedom
 
-Copy (or clone) this folder to `plugins/meteoville` on the Jeedom, then enable the plugin in
-*Plugins → Plugin management*. The folder name must be `meteoville`.
+From GitHub (recommended, updates through Jeedom):
+
+1. *Settings → System → Configuration → Updates/Market*, **GitHub** section: enable it and save (no token
+   needed, the repository is public).
+2. *Plugins → Plugin management → + Add a plugin*:
+
+   | Field | Value |
+   | --- | --- |
+   | Source type | GitHub |
+   | Plugin logical ID | `meteoville` (exactly) |
+   | User or organisation | `ellipse2v` |
+   | Repository name | `jeedom-meteo` |
+   | Branch | `main` |
+
+3. Save, wait for the installation, reload the page, open **Météo Ville** and click **Enable**.
+4. *Plugins → Weather → Météo Ville → Ajouter une ville*. Later versions: *Plugin management → Météo Ville → Update*.
+
+By hand: copy (or clone) this folder to `plugins/meteoville` on the Jeedom, then enable the plugin. The
+folder name must be `meteoville`.
+
+The Jeedom needs access to `api.open-meteo.com`, `ensemble-api.open-meteo.com`, `www.data.gouv.fr`,
+`tabular-api.data.gouv.fr`, `geo.api.gouv.fr` and `api.vedur.is`.
