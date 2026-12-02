@@ -142,6 +142,7 @@ foreach (array('auto', 'today', 'tomorrow') as $mode) {
 }
 $evening = meteovilleEngine::bulletin($fc, '2026-12-02T20:00', array_merge($opts, array('mode' => 'auto', 'emoji' => false)));
 echo "\n----- bulletin auto, 20h, sans emoji -----\n$evening\n\n";
+check('old measurement shows its age', strpos(meteovilleEngine::bulletin($fc, '2026-12-02T16:00', $opts), '(il y a 12 h)') !== false);
 check('evening bulletin skips today', strpos($evening, "Aujourd'hui") === false && strpos($evening, 'Demain') !== false);
 
 echo $fails ? "\n$fails test(s) en échec\n" : "\nTous les tests passent\n";

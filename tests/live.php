@@ -37,6 +37,7 @@ if ($station) {
 } else {
   echo "Aucune station utilisable\n";
 }
+foreach ($engine->errors as $err) echo "  ! $err\n";
 
 $corrected = $station && $station['scores'];
 if ($corrected) $forecast = meteovilleEngine::applyCorrection($forecast, $station['scores']);

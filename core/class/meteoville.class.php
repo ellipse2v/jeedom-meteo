@@ -162,7 +162,7 @@ class meteoville extends eqLogic {
         $cmd = new meteovilleCmd();
         $cmd->setLogicalId($logicalId);
         $cmd->setEqLogic_id($this->getId());
-        $cmd->setName(__($name, __FILE__));
+        $cmd->setName($name); // not through __(): it would drop the apostrophes
         $cmd->setIsVisible($visible);
         $cmd->setOrder($order);
         if ($generic !== '') $cmd->setGeneric_type($generic);
@@ -251,6 +251,7 @@ class meteoville extends eqLogic {
     } catch (Exception $e) {
       log::add(__CLASS__, 'warning', $this->getHumanName() . ' : station indisponible : ' . $e->getMessage());
     }
+    foreach ($engine->errors as $err) log::add(__CLASS__, 'warning', $this->getHumanName() . ' : ' . $err);
     if ($data === null) {
       log::add(__CLASS__, 'info', $this->getHumanName() . ' : aucune station utilisable, prévisions non corrigées');
     } else {

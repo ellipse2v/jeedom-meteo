@@ -6,18 +6,20 @@
 
 require_once __DIR__ . '/../../../core/php/core.inc.php';
 
+// The core autoloader only knows active plugins: enable it first.
+$plugin = plugin::byId('meteoville');
+if (!$plugin->isActive()) {
+  $plugin->setIsEnable(1);
+  echo "Plugin activé\n";
+}
+require_once __DIR__ . '/../core/class/meteoville.class.php';
+
 $countryId = isset($argv[1]) ? $argv[1] : 'france';
 $cityId = isset($argv[2]) ? $argv[2] : 'saint-maur-des-fosses';
 $preset = meteoville::presetCity($countryId, $cityId);
 if (!$preset) {
   fwrite(STDERR, "Ville inconnue\n");
   exit(1);
-}
-
-$plugin = plugin::byId('meteoville');
-if (!$plugin->isActive()) {
-  $plugin->setIsEnable(1);
-  echo "Plugin activé\n";
 }
 
 $name = 'Météo test ' . $preset['name'];

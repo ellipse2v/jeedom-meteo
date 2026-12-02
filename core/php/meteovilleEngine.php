@@ -88,6 +88,9 @@ class meteovilleEngine {
   /** @var callable */
   private $http;
 
+  /** Problems met while looking for a usable station (for the log). */
+  public $errors = array();
+
   public function __construct($http = null) {
     $this->http = $http ?: array(__CLASS__, 'httpGetJson');
   }
@@ -440,13 +443,16 @@ class meteovilleEngine {
       try {
         $obs = $this->fetchObservations($station, 96);
         $temps = array_filter($obs, function ($o) { return $o['t'] !== null; });
-        if (count($temps) < 12 || !isset($station['lat'])) continue;
+        if (count($temps) < 12 || !isset($station['lat'])) {
+          $this->errors[] = 'station ' . $station['provider'] . ' ' . $station['id'] . ' : ' . count($temps) . ' mesures de température seulement';
+          continue;
+        }
         $atStation = $this->fetchModelsAtStation($station, $modelIds, 3);
         $scores = self::scoreModels($obs, $atStation, gmdate('Y-m-d\TH:00'));
         $last = end($temps);
         return array('station' => $station, 'last' => $last, 'scores' => $scores);
       } catch (Exception $e) {
-        // try the next station
+        $this->errors[] = 'station ' . $station['provider'] . ' ' . $station['id'] . ' : ' . $e->getMessage();
       }
     }
     return null;
@@ -490,6 +496,12 @@ class meteovilleEngine {
   public static function utcToLocal($utcKey, $offsetSec) {
     $t = gmmktime((int) substr($utcKey, 11, 2), 0, 0, (int) substr($utcKey, 5, 2), (int) substr($utcKey, 8, 2), (int) substr($utcKey, 0, 4));
     return gmdate('Y-m-d\TH:00', $t + $offsetSec);
+  }
+
+  /** Whole hours from one "YYYY-MM-DDTHH:00" key to another (same time zone). */
+  public static function hoursBetween($from, $to) {
+    $t = function ($k) { return gmmktime((int) substr($k, 11, 2), 0, 0, (int) substr($k, 5, 2), (int) substr($k, 8, 2), (int) substr($k, 0, 4)); };
+    return (int) round(($t($to) - $t($from)) / 3600);
   }
 
   public static function codeLabel($code) {
@@ -655,9 +667,10 @@ class meteovilleEngine {
   }
 
   private static function rainText($rain, $prob) {
-    $txt = $rain !== null && $rain >= 0.1 ? self::fmtNum($rain) . ' mm' : 'sec';
-    if ($prob !== null && ($rain >= 0.1 || $prob >= 30)) $txt .= ' (' . (int) $prob . ' %)';
-    return $txt;
+    if ($rain !== null && $rain >= 0.1) return self::fmtNum($rain) . ' mm' . ($prob !== null ? ' (' . (int) $prob . ' %)' : '');
+    // no amount but a real chance of rain: say so rather than "dry (80 %)"
+    if ($prob !== null && $prob >= 30) return 'risque de pluie ' . (int) $prob . ' %';
+    return 'sec';
   }
 
   private static function windText($wind, $gust, $dir = null) {
@@ -715,8 +728,9 @@ class meteovilleEngine {
       if (!empty($opts['station']['last'])) {
         $st = $opts['station'];
         $local = self::utcToLocal($st['last']['time'], $forecast['utcOffset']);
+        $age = self::hoursBetween($local, $nowKey);
         $lines[] = ($emoji ? '🌡️ ' : '') . 'Mesuré à ' . $st['station']['name'] . ' : ' . self::fmtNum($st['last']['t']) . '° à ' . (int) substr($local, 11, 2) . 'h'
-          . ($local < $today ? ' (hier)' : '');
+          . ($local < $today ? ' hier' : '') . ($age >= 3 ? ' (il y a ' . $age . ' h)' : '');
       }
     }
 
