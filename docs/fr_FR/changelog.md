@@ -2,6 +2,7 @@
 
 ## 1.2 (2026-12-02)
 
+- Fichier de licence (AGPL v3) et captures du widget dans la documentation.
 - Tendance 15 jours et indice de fiabilité (ensemble ECMWF, comme sur le site) dans le widget, le bulletin et la commande « Fiabilité demain ».
 - Le bulletin « Aujourd'hui » couvre toute la journée.
 

@@ -63,6 +63,18 @@ Faible) calculé comme sur le site : écart entre le 10e et le 90e percentile du
 `jd-meteo-*` du design personnalisé (custom.css) : sur un design, il prend donc le même style que
 l'ancienne carte MeteoFull. Décochez *Widget météo* pour revenir à l'affichage standard des commandes.
 
+Sur le dashboard :
+
+![Widget sur le dashboard](../images/widget-dashboard.png)
+
+Sur un design avec le style personnalisé `jd-meteo-*`, en carte complète puis en bande compacte :
+
+![Widget sur un design](../images/widget-design.png)
+
+![Bande compacte sur un design](../images/widget-bandeau.png)
+
+*Captures réalisées avec des données d'exemple.*
+
 ## Commandes
 
 | Commande | Type | Contenu |
@@ -166,3 +178,7 @@ l'erreur de chaque modèle et les appels en échec. Jeedom doit pouvoir joindre 
 - Mesures France : Météo-France, « Données climatologiques de base horaires » sur
   [meteo.data.gouv.fr](https://meteo.data.gouv.fr/), Licence Ouverte 2.0.
 - Mesures Islande : [Veðurstofa Íslands](https://www.vedur.is/).
+
+## Licence
+
+Le plugin est distribué sous licence [GNU AGPL v3](../../LICENSE).

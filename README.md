@@ -7,6 +7,8 @@ temperature correction from a nearby weather station (Météo-France on data.gou
 Íslands), info commands and a French text bulletin that can be sent on a schedule to Telegram or any
 message command. The user documentation is in French: [docs/fr_FR/index.md](docs/fr_FR/index.md).
 
+![Widget on a design](docs/images/widget-design.png)
+
 ## Layout
 
 | Path | Content |
@@ -53,3 +55,7 @@ folder name must be `meteoville`.
 
 The Jeedom needs access to `api.open-meteo.com`, `ensemble-api.open-meteo.com`, `www.data.gouv.fr`,
 `tabular-api.data.gouv.fr`, `geo.api.gouv.fr` and `api.vedur.is`.
+
+## License
+
+[GNU AGPL v3](LICENSE).
