@@ -574,6 +574,39 @@ class meteovilleEngine {
     );
   }
 
+  const DAYS_SHORT = array('Dim', 'Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam');
+
+  /** Compact data for the widget: next 24 hours from now and up to $nDays days from today. */
+  public static function widgetData($forecast, $nowKey, $nDays = 5) {
+    $h = $forecast['hourly'];
+    $start = self::hourIndex($forecast, $nowKey);
+    if ($start === null) $start = 0;
+    $hours = array();
+    for ($i = $start; $i < min($start + 24, count($h['time'])); $i++) {
+      if ($h['temperature_2m'][$i] === null) continue;
+      $hours[] = array(
+        'h' => (int) substr($h['time'][$i], 11, 2), 'code' => $h['weather_code'][$i], 'day' => (int) $h['is_day'][$i],
+        't' => round($h['temperature_2m'][$i], 1), 'wind' => $h['wind_speed_10m'][$i] === null ? null : (int) round($h['wind_speed_10m'][$i]),
+        'dir' => self::cardinal($h['wind_direction_10m'][$i]), 'rain' => $h['precipitation'][$i], 'prob' => $h['precipitation_probability'][$i],
+      );
+    }
+    $days = array();
+    $date = substr($nowKey, 0, 10);
+    for ($k = 0; $k < $nDays; $k++) {
+      $d = self::dayStats($forecast, $date);
+      if ($d && $d['tmax'] !== null) {
+        $t = gmmktime(12, 0, 0, (int) substr($date, 5, 2), (int) substr($date, 8, 2), (int) substr($date, 0, 4));
+        $days[] = array(
+          'date' => $date, 'label' => $k === 0 ? "Aujourd'hui" : ($k === 1 ? 'Demain' : self::DAYS_SHORT[(int) gmdate('w', $t)] . ' ' . (int) gmdate('j', $t)),
+          'code' => $d['code'], 'tmin' => round($d['tmin'], 1), 'tmax' => round($d['tmax'], 1), 'rain' => $d['rain'], 'prob' => $d['prob'],
+          'wind' => $d['wind'] === null ? null : (int) round($d['wind']), 'gust' => $d['gust'] === null ? null : (int) round($d['gust']),
+        );
+      }
+      $date = self::nextDay($date);
+    }
+    return array('hours' => $hours, 'days' => $days);
+  }
+
   /** Values of the info commands. */
   public static function summary($forecast, $nowKey) {
     $h = $forecast['hourly'];

@@ -1,0 +1,74 @@
+<div class="eqLogic-widget eqLogic allowResize meteoville-widget" style="width:#width#;height:#height#;#style#" data-eqLogic_id="#id#" data-eqLogic_uid="#uid#" data-version="#version#" data-eqType="#eqType#" data-translate-category="#translate_category#" data-category="#category#" data-tags="#tags#">
+  <span class="statusCmd"></span>
+  <span class="cmd refresh pull-right cursor" data-cmd_id="#refresh_id#" title="{{Rafraîchir}}"><i class="fas fa-sync"></i></span>
+  <center class="widget-name"><a href="#eqLink#">#name_display# <span class="object_name">#object_name#</span></a></center>
+  #meteoville#
+  <script>
+    (function () {
+      var w = document.querySelector('.eqLogic-widget[data-eqLogic_uid="#uid#"]');
+      if (!w) return;
+      // same rule as the custom design: a widget at most 150 px high shows the compact band
+      var fit = function () { if (w.offsetHeight > 0) w.classList.toggle('mv-compact', w.offsetHeight <= 150); };
+      fit();
+      if (window.ResizeObserver) new ResizeObserver(fit).observe(w);
+      var r = w.querySelector('.cmd.refresh');
+      if (r) r.addEventListener('click', function () { jeedom.cmd.execute({ id: r.getAttribute('data-cmd_id') }); });
+    })();
+  </script>
+</div>
+<style>
+  .meteoville-widget { overflow: hidden; }
+  .eqLogic-widget.meteoville-widget:not(.mv-compact) .jd-meteo-band,
+  .eqLogic-widget.meteoville-widget.mv-compact .jd-meteo-wrapper { display: none !important; }
+  .eqLogic-widget.meteoville-widget.mv-compact > .widget-name,
+  .eqLogic-widget.meteoville-widget.mv-compact > .cmd.refresh,
+  body[data-page="plan"] .eqLogic-widget.meteoville-widget > .widget-name { display: none !important; }
+  .meteoville-widget > .cmd.refresh { position: absolute; right: 6px; top: 4px; z-index: 2; opacity: .5; }
+  .meteoville-widget > .cmd.refresh:hover { opacity: 1; }
+  .meteoville-widget .mv-empty { padding: 20px; text-align: center; opacity: .7; }
+  .meteoville-widget .mv-foot { font-size: 9px; opacity: .6; margin-top: 10px; text-align: right; }
+
+  /* Default look (dashboard). On plans the custom design stylesheet (body[data-page="plan"] .jd-…) takes over. */
+  .meteoville-widget .jd-meteo-wrapper { padding: 10px; box-sizing: border-box; width: 100%; height: calc(100% - 22px); overflow: auto; text-align: left; }
+  .meteoville-widget .jd-meteo-band { display: flex; align-items: center; gap: 14px; padding: 0 14px; width: 100%; height: 100%; box-sizing: border-box; overflow: hidden; text-align: left; }
+  .meteoville-widget .jd-mb-main { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+  .meteoville-widget .jd-mb-emoji { font-size: 28px; line-height: 1; }
+  .meteoville-widget .jd-mb-temp { font-size: 22px; font-weight: 800; line-height: 1; }
+  .meteoville-widget .jd-mb-desc { font-size: 10px; opacity: .7; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 120px; }
+  .meteoville-widget .jd-mb-divider { width: 1px; height: 32px; background: var(--jd-border, rgba(128,128,128,.3)); flex-shrink: 0; }
+  .meteoville-widget .jd-mb-stats { display: flex; gap: 14px; align-items: center; flex: 1; overflow: hidden; }
+  .meteoville-widget .jd-mb-stat { flex-shrink: 0; }
+  .meteoville-widget .jd-mb-val { font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .meteoville-widget .jd-mb-lbl { font-size: 8px; opacity: .6; text-transform: uppercase; letter-spacing: 1px; margin-top: 2px; }
+  .meteoville-widget .jd-mb-alert { background: rgba(245,166,35,.1); border: 1px solid rgba(245,166,35,.3); border-radius: 8px; padding: 5px 9px; font-size: 10px; font-weight: 700; color: #f5a623; white-space: nowrap; flex-shrink: 0; }
+  .meteoville-widget .jd-meteo-hero { background: var(--jd-bg2, rgba(128,128,128,.08)); border: 1px solid var(--jd-border, rgba(128,128,128,.25)); border-radius: 12px; padding: 14px; margin-bottom: 10px; display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+  .meteoville-widget .jd-meteo-main { display: flex; align-items: center; gap: 14px; }
+  .meteoville-widget .jd-meteo-emoji { font-size: 42px; line-height: 1; }
+  .meteoville-widget .jd-meteo-temp { font-size: 36px; font-weight: 800; letter-spacing: -1px; line-height: 1; }
+  .meteoville-widget .jd-meteo-desc { font-size: 12px; opacity: .75; margin-top: 4px; }
+  .meteoville-widget .jd-meteo-loc { font-size: 10px; opacity: .6; margin-top: 2px; }
+  .meteoville-widget .jd-meteo-stats { display: flex; gap: 18px; flex-wrap: wrap; }
+  .meteoville-widget .jd-ms-val { font-size: 16px; font-weight: 800; }
+  .meteoville-widget .jd-ms-lbl { font-size: 9px; opacity: .6; text-transform: uppercase; letter-spacing: 1px; margin-top: 2px; }
+  .meteoville-widget .jd-meteo-section { display: flex; align-items: center; gap: 10px; margin: 10px 0 8px; }
+  .meteoville-widget .jd-meteo-section-lbl { font-size: 9px; opacity: .7; text-transform: uppercase; letter-spacing: 1.5px; white-space: nowrap; }
+  .meteoville-widget .jd-meteo-section-line { flex: 1; height: 1px; background: var(--jd-border, rgba(128,128,128,.25)); }
+  .meteoville-widget .jd-hourly-strip { display: flex; overflow-x: auto; gap: 6px; padding: 2px 2px 8px; scrollbar-width: thin; }
+  .meteoville-widget .jd-hourly-card { flex: 0 0 52px; background: var(--jd-bg2, rgba(128,128,128,.08)); border: 1px solid var(--jd-border, rgba(128,128,128,.25)); border-radius: 10px; padding: 8px 3px 6px; text-align: center; }
+  .meteoville-widget .jd-hourly-card.now { border-color: rgba(74,158,255,.5); background: rgba(74,158,255,.08); }
+  .meteoville-widget .jd-hh-time { font-size: 9px; opacity: .7; }
+  .meteoville-widget .jd-hourly-card.now .jd-hh-time { color: #4a9eff; font-weight: 700; opacity: 1; }
+  .meteoville-widget .jd-hh-icon { font-size: 18px; margin: 5px 0 3px; line-height: 1; }
+  .meteoville-widget .jd-hh-temp { font-size: 12px; font-weight: 700; }
+  .meteoville-widget .jd-hh-wind { font-size: 9px; opacity: .6; margin-top: 3px; line-height: 1.3; }
+  .meteoville-widget .jd-hh-precip { font-size: 9px; color: #4a9eff; margin-top: 3px; }
+  .meteoville-widget .jd-forecast-grid { display: grid; gap: 6px; }
+  .meteoville-widget .jd-fc-card { background: var(--jd-bg2, rgba(128,128,128,.08)); border: 1px solid var(--jd-border, rgba(128,128,128,.25)); border-radius: 10px; padding: 8px 4px; text-align: center; }
+  .meteoville-widget .jd-fc-card.today { border-color: rgba(74,158,255,.35); background: rgba(74,158,255,.06); }
+  .meteoville-widget .jd-fc-day { font-size: 9px; opacity: .7; text-transform: uppercase; letter-spacing: .5px; white-space: nowrap; }
+  .meteoville-widget .jd-fc-emoji { font-size: 22px; margin: 6px 0; line-height: 1; }
+  .meteoville-widget .jd-fc-temps { display: flex; justify-content: center; gap: 5px; }
+  .meteoville-widget .jd-fc-high { font-size: 12px; font-weight: 700; }
+  .meteoville-widget .jd-fc-low { font-size: 12px; opacity: .6; }
+  .meteoville-widget .jd-fc-rain { font-size: 10px; color: #4a9eff; margin-top: 4px; min-height: 12px; }
+</style>

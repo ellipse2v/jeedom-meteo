@@ -16,8 +16,6 @@
 
 /* global meteovillePresets */
 
-var meteovilleBulletinCmdId = null
-
 function meteovilleCountry(id) {
   return (meteovillePresets || []).find(function (c) { return c.id === id }) || null
 }
@@ -73,21 +71,43 @@ $('#bt_meteovilleSelectSendCmd').on('click', function () {
   })
 })
 
-$('#bt_meteovillePreview').on('click', function () {
-  var pre = $('#pre_meteovilleBulletin')
-  if (!meteovilleBulletinCmdId) {
-    pre.text('{{Sauvegardez l\'équipement pour calculer le bulletin.}}').show()
+function meteovilleAjax(action, success) {
+  var id = $('.eqLogicAttr[data-l1key=id]').value()
+  if (!id) {
+    jeedomUtils.showAlert({ message: '{{Sauvegardez d\'abord l\'équipement.}}', level: 'warning' })
     return
   }
-  jeedom.cmd.execute({
-    id: meteovilleBulletinCmdId,
-    cache: 0,
-    error: function (error) {
-      pre.text(error.message).show()
+  if (typeof modifyWithoutSave !== 'undefined' && modifyWithoutSave) {
+    jeedomUtils.showAlert({ message: '{{Des modifications ne sont pas sauvegardées : le test utilise la configuration sauvegardée.}}', level: 'warning' })
+  }
+  $.ajax({
+    type: 'POST',
+    url: 'plugins/meteoville/core/ajax/meteoville.ajax.php',
+    data: { action: action, id: id, mode: $('.eqLogicAttr[data-l1key=configuration][data-l2key=send_mode]').value() },
+    dataType: 'json',
+    global: false,
+    error: function (request, status, error) {
+      handleAjaxError(request, status, error)
     },
-    success: function (value) {
-      pre.text(value || '{{Pas encore de bulletin : vérifiez le log du plugin.}}').show()
+    success: function (data) {
+      if (data.state != 'ok') {
+        jeedomUtils.showAlert({ message: data.result, level: 'danger' })
+        return
+      }
+      success(data.result)
     }
+  })
+}
+
+$('#bt_meteovillePreview').on('click', function () {
+  meteovilleAjax('preview', function (text) {
+    $('#pre_meteovilleBulletin').text(text || '{{Bulletin vide : vérifiez le log du plugin.}}').show()
+  })
+})
+
+$('#bt_meteovilleSendNow').on('click', function () {
+  meteovilleAjax('sendNow', function (sent) {
+    jeedomUtils.showAlert({ message: '{{Bulletin envoyé vers}} ' + sent.join(', '), level: 'success' })
   })
 })
 
@@ -95,10 +115,6 @@ $('#bt_meteovillePreview').on('click', function () {
 function printEqLogic(_eqLogic) {
   var conf = _eqLogic.configuration || {}
   meteovilleFillCities(conf.country || '', conf.city || null)
-  meteovilleBulletinCmdId = null
-  ;(_eqLogic.cmd || []).forEach(function (c) {
-    if (c.logicalId === 'bulletin') meteovilleBulletinCmdId = c.id
-  })
   $('#pre_meteovilleBulletin').hide().text('')
 }
 

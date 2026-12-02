@@ -198,6 +198,16 @@ $eqLogics = eqLogic::byType($plugin->getId());
             </div>
 
             <div class="col-lg-6">
+              <legend><i class="fas fa-th-large"></i> {{Affichage}}</legend>
+              <div class="form-group">
+                <label class="col-sm-4 control-label">{{Widget météo}}
+                  <sup><i class="fas fa-question-circle tooltips" title="{{Carte météo complète (heure par heure, 5 jours). Sur un design, un widget de 150 px de haut ou moins devient une bande compacte. Décoché : affichage standard des commandes Jeedom.}}"></i></sup>
+                </label>
+                <div class="col-sm-6">
+                  <input type="checkbox" class="eqLogicAttr" data-l1key="configuration" data-l2key="widget" checked>
+                </div>
+              </div>
+
               <legend><i class="fas fa-paper-plane"></i> {{Bulletin}}</legend>
               <div class="form-group">
                 <label class="col-sm-4 control-label">{{Emojis}}</label>
@@ -250,9 +260,12 @@ $eqLogics = eqLogic::byType($plugin->getId());
                 </div>
               </div>
               <div class="form-group">
-                <label class="col-sm-4 control-label"></label>
+                <label class="col-sm-4 control-label">{{Test}}
+                  <sup><i class="fas fa-question-circle tooltips" title="{{Utilise le contenu choisi ci-dessus et la configuration sauvegardée.}}"></i></sup>
+                </label>
                 <div class="col-sm-6">
                   <a class="btn btn-default" id="bt_meteovillePreview"><i class="fas fa-eye"></i> {{Voir le bulletin}}</a>
+                  <a class="btn btn-primary" id="bt_meteovilleSendNow"><i class="fas fa-paper-plane"></i> {{Envoyer maintenant}}</a>
                 </div>
               </div>
               <div class="form-group">

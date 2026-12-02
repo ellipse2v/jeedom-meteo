@@ -36,6 +36,14 @@ la station toutes les 3 heures. En France les mesures publiées par Météo-Fran
 retard : c'est suffisant pour mesurer l'erreur des modèles, mais la « température mesurée » n'est pas
 une valeur en temps réel. En Islande elles sont horaires.
 
+## Widget
+
+L'équipement s'affiche en carte météo : conditions actuelles, min/max et pluie du jour, 24 prochaines
+heures, 5 jours. Sur un design, un widget de 150 px de haut ou moins devient une bande compacte
+(température, vent, min/max, pluie, alerte pluie du lendemain). Le widget reprend les classes
+`jd-meteo-*` du design personnalisé (custom.css) : sur un design, il prend donc le même style que
+l'ancienne carte MeteoFull. Décochez *Widget météo* pour revenir à l'affichage standard des commandes.
+
 ## Commandes
 
 | Commande | Type | Contenu |
@@ -93,8 +101,8 @@ Dans la section *Bulletin* de la ville :
 4. **Titre** (facultatif) : passé dans le champ titre de la commande, le plugin Telegram y lit ses
    options, par exemple `disable_notification=1` pour un envoi silencieux.
 
-Sauvegardez. Le bouton **Voir le bulletin** affiche le texte qui sera envoyé, et la commande
-**Envoyer le bulletin** (onglet Commandes → Tester) l'envoie tout de suite.
+Sauvegardez. **Voir le bulletin** affiche le texte du contenu choisi et **Envoyer maintenant** l'envoie
+tout de suite aux commandes configurées (la commande action *Envoyer le bulletin* fait de même).
 
 ### Méthode 2 : un scénario (pour choisir la ville ou l'heure ailleurs)
 

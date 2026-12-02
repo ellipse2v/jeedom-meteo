@@ -40,14 +40,14 @@ class meteoville extends eqLogic {
     'gust' => array('Rafales', 'info', 'numeric', 'km/h', 0, ''),
     'precipitation' => array('Pluie (heure)', 'info', 'numeric', 'mm', 0, ''),
     'precip_prob' => array('Probabilité de pluie', 'info', 'numeric', '%', 1, ''),
-    'today_tmin' => array("Min aujourd'hui", 'info', 'numeric', '°C', 1, 'WEATHER_TEMPERATURE_MIN'),
-    'today_tmax' => array("Max aujourd'hui", 'info', 'numeric', '°C', 1, 'WEATHER_TEMPERATURE_MAX'),
-    'today_rain' => array("Pluie aujourd'hui", 'info', 'numeric', 'mm', 0, ''),
-    'today_rain_prob' => array("Probabilité pluie aujourd'hui", 'info', 'numeric', '%', 0, ''),
-    'today_wind' => array("Vent max aujourd'hui", 'info', 'numeric', 'km/h', 0, ''),
-    'today_gust' => array("Rafales max aujourd'hui", 'info', 'numeric', 'km/h', 0, ''),
-    'today_condition' => array("Conditions aujourd'hui", 'info', 'string', '', 0, ''),
-    'today_code' => array("Code météo aujourd'hui", 'info', 'numeric', '', 0, ''),
+    'today_tmin' => array('Min aujourd’hui', 'info', 'numeric', '°C', 1, 'WEATHER_TEMPERATURE_MIN'),
+    'today_tmax' => array('Max aujourd’hui', 'info', 'numeric', '°C', 1, 'WEATHER_TEMPERATURE_MAX'),
+    'today_rain' => array('Pluie aujourd’hui', 'info', 'numeric', 'mm', 0, ''),
+    'today_rain_prob' => array('Probabilité pluie aujourd’hui', 'info', 'numeric', '%', 0, ''),
+    'today_wind' => array('Vent max aujourd’hui', 'info', 'numeric', 'km/h', 0, ''),
+    'today_gust' => array('Rafales max aujourd’hui', 'info', 'numeric', 'km/h', 0, ''),
+    'today_condition' => array('Conditions aujourd’hui', 'info', 'string', '', 0, ''),
+    'today_code' => array('Code météo aujourd’hui', 'info', 'numeric', '', 0, ''),
     'tomorrow_tmin' => array('Min demain', 'info', 'numeric', '°C', 1, 'WEATHER_TEMPERATURE_MIN_1'),
     'tomorrow_tmax' => array('Max demain', 'info', 'numeric', '°C', 1, 'WEATHER_TEMPERATURE_MAX_1'),
     'tomorrow_rain' => array('Pluie demain', 'info', 'numeric', 'mm', 0, ''),
@@ -65,7 +65,7 @@ class meteoville extends eqLogic {
     'correction' => array('Correction appliquée', 'info', 'numeric', '°C', 0, ''),
     'model' => array('Modèle', 'info', 'string', '', 0, ''),
     'bulletin' => array('Bulletin', 'info', 'string', '', 0, ''),
-    'bulletin_today' => array("Bulletin aujourd'hui", 'info', 'string', '', 0, ''),
+    'bulletin_today' => array('Bulletin aujourd’hui', 'info', 'string', '', 0, ''),
     'bulletin_tomorrow' => array('Bulletin demain', 'info', 'string', '', 0, ''),
     'updated' => array('Mise à jour', 'info', 'string', '', 0, ''),
     'refresh' => array('Rafraîchir', 'action', 'other', '', 1, ''),
@@ -151,6 +151,7 @@ class meteoville extends eqLogic {
     }
     if ($this->getConfiguration('correction') === '') $this->setConfiguration('correction', 1);
     if ($this->getConfiguration('emoji') === '') $this->setConfiguration('emoji', 1);
+    if ($this->getConfiguration('widget') === '') $this->setConfiguration('widget', 1);
   }
 
   public function postSave() {
@@ -162,12 +163,14 @@ class meteoville extends eqLogic {
         $cmd = new meteovilleCmd();
         $cmd->setLogicalId($logicalId);
         $cmd->setEqLogic_id($this->getId());
-        $cmd->setName($name); // not through __(): it would drop the apostrophes
+        $cmd->setName($name); // typographic apostrophe: the core strips '
         $cmd->setIsVisible($visible);
         $cmd->setOrder($order);
         if ($generic !== '') $cmd->setGeneric_type($generic);
         if ($type === 'info' && $subType === 'numeric' && $unit === '°C') $cmd->setIsHistorized(1);
       }
+      // the core strips ' from names: older versions created "Min aujourdhui"
+      if ($cmd->getName() === str_replace('’', '', $name)) $cmd->setName($name);
       $cmd->setType($type);
       $cmd->setSubType($subType);
       $cmd->setUnite($unit);
@@ -270,7 +273,7 @@ class meteoville extends eqLogic {
     $city = $this->city();
     $engine = $this->engine();
     log::add(__CLASS__, 'debug', $this->getHumanName() . ' : prévisions ' . $city['name'] . ' (' . $city['lat'] . ', ' . $city['lon'] . ') modèle ' . $city['models']['shortRange']);
-    $forecast = $engine->fetchForecast($city, 3);
+    $forecast = $engine->fetchForecast($city, 5); // 5 days for the widget
 
     // the station is shown even when the correction is off
     $correct = (bool) $this->getConfiguration('correction', 1);
@@ -297,31 +300,142 @@ class meteoville extends eqLogic {
     $this->checkAndUpdateCmd('bulletin_today', meteovilleEngine::bulletin($forecast, $nowKey, $opts + array('mode' => 'today')));
     $this->checkAndUpdateCmd('bulletin_tomorrow', meteovilleEngine::bulletin($forecast, $nowKey, $opts + array('mode' => 'tomorrow')));
     $this->checkAndUpdateCmd('updated', date('d/m/Y H:i'));
+    $widget = meteovilleEngine::widgetData($forecast, $nowKey, 5);
+    $widget['city'] = $city['name'];
+    $widget['model'] = meteovilleEngine::modelName($model);
+    $widget['correction'] = $corrected ? round(-meteovilleEngine::correctionFor($station['scores'], $model), 1) : null;
+    $widget['station'] = $station ? $station['station']['name'] : null;
+    $widget['updated'] = date('H:i');
+    $this->setCache('widget', $widget);
     $this->setCache('lastRefresh', time());
     $this->refreshWidget();
     return array($forecast, $station, $nowKey);
   }
 
-  /** Send the bulletin chosen in the equipment to every configured message command. */
-  public function sendBulletin() {
+  /** Current text of a bulletin: 'auto', 'today' or 'tomorrow' (refreshed first if older than 10 min). */
+  public function bulletinText($mode = null) {
     if (time() - (int) $this->getCache('lastRefresh', 0) > self::FRESH_SECONDS) $this->refreshWeather();
-    $mode = $this->getConfiguration('send_mode', 'auto');
+    if ($mode === null || $mode === '') $mode = $this->getConfiguration('send_mode', 'auto');
     $logicalId = $mode === 'today' ? 'bulletin_today' : ($mode === 'tomorrow' ? 'bulletin_tomorrow' : 'bulletin');
     $cmd = $this->getCmd('info', $logicalId);
-    $text = is_object($cmd) ? $cmd->execCmd() : '';
-    if ($text === '') throw new Exception('bulletin vide');
+    return is_object($cmd) ? (string) $cmd->execCmd() : '';
+  }
+
+  /** Send a bulletin to every configured message command; returns the names of the commands used. */
+  public function sendBulletin($mode = null) {
+    $text = $this->bulletinText($mode);
+    if ($text === '') throw new Exception(__('Bulletin vide : vérifiez le log du plugin', __FILE__));
     $targets = array_filter(array_map('trim', explode('&&', $this->getConfiguration('send_cmd', ''))));
-    if (!$targets) throw new Exception("aucune commande d'envoi configurée");
+    if (!$targets) throw new Exception(__("Aucune commande d'envoi configurée (champ « Envoyer à »)", __FILE__));
     $title = $this->getConfiguration('send_title', '');
+    $sent = array();
     foreach ($targets as $target) {
-      $target = cmd::byId(str_replace('#', '', cmd::humanReadableToCmd($target)));
-      if (!is_object($target)) {
-        log::add(__CLASS__, 'error', $this->getHumanName() . ' : commande d\'envoi introuvable');
+      $cmd = cmd::byId(str_replace('#', '', cmd::humanReadableToCmd($target)));
+      if (!is_object($cmd)) {
+        log::add(__CLASS__, 'error', $this->getHumanName() . ' : commande d\'envoi introuvable : ' . $target);
         continue;
       }
-      log::add(__CLASS__, 'info', $this->getHumanName() . ' : envoi du bulletin vers ' . $target->getHumanName());
-      $target->execCmd(array('title' => $title, 'message' => $text));
+      log::add(__CLASS__, 'info', $this->getHumanName() . ' : envoi du bulletin vers ' . $cmd->getHumanName());
+      $cmd->execCmd(array('title' => $title, 'message' => $text));
+      $sent[] = $cmd->getHumanName();
     }
+    if (!$sent) throw new Exception(__("Commande d'envoi introuvable : ", __FILE__) . implode(', ', $targets));
+    return $sent;
+  }
+
+  /* ---------- widget ---------- */
+
+  public function toHtml($_version = 'dashboard') {
+    if (!$this->getConfiguration('widget', 1)) return parent::toHtml($_version);
+    $replace = $this->preToHtml($_version);
+    if (!is_array($replace)) return $replace;
+    $version = jeedom::versionAlias($_version);
+    $refresh = $this->getCmd('action', 'refresh');
+    $replace['#refresh_id#'] = is_object($refresh) ? $refresh->getId() : '';
+    $replace['#meteoville#'] = self::widgetHtml($this->getCache('widget', null), $this->getConfiguration('city_name', $this->getName()));
+    return $this->postToHtml($_version, template_replace($replace, getTemplate('core', $version, 'meteoville', 'meteoville')));
+  }
+
+  private static function e($v) {
+    return htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
+  }
+
+  private static function t($v) {
+    return $v === null ? '—' : meteovilleEngine::fmtTemp($v);
+  }
+
+  /** Same structure and classes as the custom design (jd-meteo-*), so its stylesheet applies on plans. */
+  public static function widgetHtml($w, $cityName) {
+    if (!is_array($w) || empty($w['hours'])) {
+      return '<div class="jd-meteo-wrapper"><div class="mv-empty">En attente des prévisions…</div></div>';
+    }
+    $now = $w['hours'][0];
+    $d0 = isset($w['days'][0]) ? $w['days'][0] : null;
+    $d1 = isset($w['days'][1]) ? $w['days'][1] : null;
+    $emoji = meteovilleEngine::codeEmoji($now['code'], (bool) $now['day']);
+    $cond = meteovilleEngine::codeLabel($now['code']);
+    $wind = $now['wind'] !== null ? $now['wind'] . ' km/h' . ($now['dir'] ? ' ' . $now['dir'] : '') : '—';
+    $mm = function ($v) { return meteovilleEngine::fmtNum($v) . ' mm'; };
+
+    // compact band (widget at most 150 px high)
+    $band = '<div class="jd-meteo-band">';
+    $band .= '<div class="jd-mb-main"><div class="jd-mb-emoji">' . $emoji . '</div><div>';
+    $band .= '<div class="jd-mb-temp">' . self::t($now['t']) . '</div><div class="jd-mb-desc">' . self::e($cond) . '</div></div></div>';
+    $band .= '<div class="jd-mb-divider"></div><div class="jd-mb-stats">';
+    $stat = function ($val, $lbl, $color) {
+      return '<div class="jd-mb-stat"><div class="jd-mb-val" style="color:' . $color . '">' . $val . '</div><div class="jd-mb-lbl">' . $lbl . '</div></div>';
+    };
+    $band .= $stat(self::e($wind), 'Vent', 'var(--jd-muted2, inherit)');
+    if ($d0) $band .= $stat(self::t($d0['tmin']) . ' / ' . self::t($d0['tmax']), 'T° min/max', 'var(--jd-text, inherit)');
+    if ($d0 && $d0['rain'] >= 0.1) $band .= $stat('💧 ' . $mm($d0['rain']), 'Pluie auj.', 'var(--jd-teal, #00897b)');
+    if ($d1 && $d1['rain'] >= 0.1) $band .= $stat('💧 ' . $mm($d1['rain']), 'Demain', 'var(--jd-blue, #0066cc)');
+    $band .= '</div>';
+    if ($d1 && $d1['rain'] > 1) $band .= '<div class="jd-mb-alert">⚠️ Pluie demain · ' . $mm($d1['rain']) . '</div>';
+    $band .= '</div>';
+
+    // full card
+    $ms = function ($val, $lbl, $color) {
+      return '<div><div class="jd-ms-val" style="color:' . $color . '">' . $val . '</div><div class="jd-ms-lbl">' . $lbl . '</div></div>';
+    };
+    $full = '<div class="jd-meteo-wrapper"><div class="jd-meteo-hero"><div class="jd-meteo-main"><div class="jd-meteo-emoji">' . $emoji . '</div><div>';
+    $full .= '<div class="jd-meteo-temp">' . self::t($now['t']) . '</div><div class="jd-meteo-desc">' . self::e($cond) . '</div>';
+    $full .= '<div class="jd-meteo-loc">📍 ' . self::e($cityName ?: $w['city']) . '</div></div></div><div class="jd-meteo-stats">';
+    $full .= $ms(self::e($wind), 'Vent', 'var(--jd-muted2, inherit)');
+    if ($d0) {
+      $full .= $ms(self::t($d0['tmin']), 'T° min', 'var(--jd-blue, #0066cc)') . $ms(self::t($d0['tmax']), 'T° max', 'var(--jd-amber, #f5a623)');
+      if ($d0['rain'] >= 0.1) $full .= $ms('💧 ' . $mm($d0['rain']), 'Précip.', 'var(--jd-teal, #00897b)');
+      elseif ($d0['prob'] !== null) $full .= $ms($d0['prob'] . ' %', 'Risque pluie', 'var(--jd-teal, #00897b)');
+    }
+    $full .= '</div></div>';
+
+    $full .= '<div class="jd-meteo-section"><span class="jd-meteo-section-lbl">Heure par heure</span><div class="jd-meteo-section-line"></div></div><div class="jd-hourly-strip">';
+    foreach ($w['hours'] as $i => $h) {
+      $full .= '<div class="jd-hourly-card' . ($i === 0 ? ' now' : '') . '"><div class="jd-hh-time">' . ($i === 0 ? 'Maint.' : sprintf('%02dh', $h['h'])) . '</div>';
+      $full .= '<div class="jd-hh-icon" title="' . self::e(meteovilleEngine::codeLabel($h['code'])) . '">' . meteovilleEngine::codeEmoji($h['code'], (bool) $h['day']) . '</div>';
+      $full .= '<div class="jd-hh-temp">' . self::t($h['t']) . '</div>';
+      $full .= '<div class="jd-hh-wind">' . ($h['wind'] !== null ? $h['wind'] . ' km/h<br>' . self::e($h['dir']) : '') . '</div>';
+      if ($h['rain'] >= 0.1) $full .= '<div class="jd-hh-precip">💧 ' . meteovilleEngine::fmtNum($h['rain']) . 'mm</div>';
+      $full .= '</div>';
+    }
+    $full .= '</div>';
+
+    $full .= '<div class="jd-meteo-section"><span class="jd-meteo-section-lbl">Prévisions ' . count($w['days']) . ' jours</span><div class="jd-meteo-section-line"></div></div>';
+    $full .= '<div class="jd-forecast-grid" style="grid-template-columns:repeat(' . max(1, count($w['days'])) . ',1fr)">';
+    foreach ($w['days'] as $k => $d) {
+      $full .= '<div class="jd-fc-card' . ($k === 0 ? ' today' : '') . '" title="' . self::e(meteovilleEngine::codeLabel($d['code'])) . '">';
+      $full .= '<div class="jd-fc-day">' . self::e($d['label']) . '</div><div class="jd-fc-emoji">' . meteovilleEngine::codeEmoji($d['code']) . '</div>';
+      $full .= '<div class="jd-fc-temps"><span class="jd-fc-high">' . self::t($d['tmax']) . '</span><span class="jd-fc-low">' . self::t($d['tmin']) . '</span></div>';
+      $rain = $d['rain'] >= 0.1 ? '💧 ' . $mm($d['rain']) : ($d['prob'] !== null && $d['prob'] >= 30 ? '💧 ' . $d['prob'] . ' %' : '');
+      $full .= '<div class="jd-fc-rain">' . $rain . '</div></div>';
+    }
+    $full .= '</div>';
+
+    $foot = array(self::e($w['model']));
+    if ($w['correction'] !== null) $foot[] = 'corrigé de ' . ($w['correction'] >= 0 ? '+' : '−') . meteovilleEngine::fmtNum(abs($w['correction'])) . ' °C (' . self::e($w['station']) . ')';
+    $foot[] = 'màj ' . self::e($w['updated']);
+    $full .= '<div class="mv-foot">' . implode(' · ', $foot) . '</div></div>';
+
+    return $band . $full;
   }
 }
 

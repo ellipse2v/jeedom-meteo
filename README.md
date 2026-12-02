@@ -14,6 +14,8 @@ message command. The user documentation is in French: [docs/fr_FR/index.md](docs
 | `core/php/meteovilleEngine.php` | Weather engine, pure PHP with no Jeedom dependency: Open-Meteo requests and model merge, stations and observations, model bias and correction, summaries and bulletin. |
 | `core/class/meteoville.class.php` | Jeedom equipment and commands, crons (`cron30` refresh, `cron` scheduled sending), caching of station scores. |
 | `core/config/cities.json` | City list, same file and format as the website. |
+| `core/template/{dashboard,mobile}/meteoville.html` | Widget: full card or compact band (height ≤ 150 px), using the `jd-meteo-*` classes of the custom design so its stylesheet applies on plans. |
+| `core/ajax/meteoville.ajax.php` | Preview and "send now" buttons of the equipment page. |
 | `desktop/php`, `desktop/js` | Equipment page. |
 | `plugin_info/` | `info.json`, install hooks, plugin configuration page, icon. |
 | `tests/offline.php` | Engine tests with synthetic answers (no network). |
