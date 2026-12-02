@@ -768,8 +768,10 @@ class meteovilleEngine {
     }
 
     $days = array();
-    if ($mode === 'today' || ($mode === 'auto' && $hour < 18)) $days[] = array($today, "Aujourd'hui", $hour);
-    if ($mode === 'tomorrow' || $mode === 'auto') $days[] = array($tomorrow, 'Demain ' . self::frDate($tomorrow, false), -1);
+    // 'today' covers the whole day; 'auto' only what is left of it (from the current hour)
+    if ($mode === 'today') $days[] = array($today, "Aujourd'hui", 0);
+    elseif ($mode === 'auto' && $hour < 18) $days[] = array($today, "Aujourd'hui", $hour);
+    if ($mode === 'tomorrow' || $mode === 'auto') $days[] = array($tomorrow, 'Demain ' . self::frDate($tomorrow, false), 0);
 
     foreach ($days as $day) {
       list($date, $label, $fromHour) = $day;
@@ -778,8 +780,8 @@ class meteovilleEngine {
       $lines[] = '';
       $lines[] = self::dayLine($label, $d, $emoji);
       foreach (self::PERIODS as $per) {
-        if ($per[2] <= $fromHour) continue; // period already over
-        $p = self::periodStats($forecast, $date, max($per[1], $fromHour + 1), $per[2]);
+        if ($per[2] < $fromHour) continue; // period already over
+        $p = self::periodStats($forecast, $date, max($per[1], $fromHour), $per[2]);
         if ($p) $lines[] = self::periodLine($per[0], $p, $emoji);
       }
       if ($date === $today || $mode === 'tomorrow') {

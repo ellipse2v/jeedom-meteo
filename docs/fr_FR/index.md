@@ -97,7 +97,7 @@ Dans la section *Bulletin* de la ville :
    possibles, séparées par `&&`).
 2. **Programmation** : expression cron, par exemple `0 7 * * *` pour 7 h 00 tous les jours,
    `30 6 * * 1-5` pour 6 h 30 en semaine, `0 7,19 * * *` pour 7 h et 19 h.
-3. **Contenu** : reste de la journée puis demain (défaut), aujourd'hui ou demain.
+3. **Contenu** : reste de la journée puis demain (défaut), journée entière d'aujourd'hui (matin compris) ou demain.
 4. **Titre** (facultatif) : passé dans le champ titre de la commande, le plugin Telegram y lit ses
    options, par exemple `disable_notification=1` pour un envoi silencieux.
 

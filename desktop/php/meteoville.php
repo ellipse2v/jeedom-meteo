@@ -246,7 +246,7 @@ $eqLogics = eqLogic::byType($plugin->getId());
                 <div class="col-sm-6">
                   <select class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="send_mode">
                     <option value="auto">{{Reste de la journée puis demain (demain seul après 18h)}}</option>
-                    <option value="today">{{Aujourd'hui}}</option>
+                    <option value="today">{{Aujourd'hui (journée entière)}}</option>
                     <option value="tomorrow">{{Demain}}</option>
                   </select>
                 </div>

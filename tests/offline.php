@@ -146,6 +146,10 @@ check('old measurement shows its age', strpos(meteovilleEngine::bulletin($fc, '2
 $wd = meteovilleEngine::widgetData($fc, $nowKey, 5);
 check('widget: 24 hours from now', count($wd['hours']) === 24 && $wd['hours'][0]['h'] === 10);
 check('widget: days available (3 in fixture)', count($wd['days']) === 3 && $wd['days'][1]['label'] === 'Demain' && $wd['days'][2]['label'] === 'Ven 4');
+$late = meteovilleEngine::bulletin($fc, '2026-12-02T17:00', $opts + array('mode' => 'today'));
+check('today bulletin keeps the morning at 17h', strpos($late, 'Matin') !== false && strpos($late, 'Midi') !== false);
+$late = meteovilleEngine::bulletin($fc, '2026-12-02T17:00', $opts + array('mode' => 'auto'));
+check('auto bulletin at 17h: afternoon from 17h, no morning', strpos($late, 'Matin : ') === false || strpos($late, 'Demain') < strpos($late, 'Matin'));
 check('evening bulletin skips today', strpos($evening, "Aujourd'hui") === false && strpos($evening, 'Demain') !== false);
 
 echo $fails ? "\n$fails test(s) en échec\n" : "\nTous les tests passent\n";
