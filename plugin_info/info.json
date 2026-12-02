@@ -1,0 +1,16 @@
+{
+  "id": "meteoville",
+  "name": "Météo Ville",
+  "description": "Prévisions Open-Meteo par ville (Météo-France AROME/ARPEGE par défaut, modèle au choix), corrigées par une station de mesure proche (Météo-France, Veðurstofa Íslands). Commandes info (température, conditions, min/max, pluie, vent) et bulletin texte en français, envoyable à heure fixe vers Telegram ou toute commande message.",
+  "licence": "AGPL",
+  "author": "ellipse2v",
+  "require": "4.4",
+  "category": "weather",
+  "language": ["fr_FR"],
+  "compatibility": ["miniplus", "smart", "rpi", "docker", "diy", "v4"],
+  "hasDependency": false,
+  "hasOwnDeamon": false,
+  "maxDependancyInstallTime": 0,
+  "documentation": "https://github.com/ellipse2v/jeedom-meteo/blob/main/docs/fr_FR/index.md",
+  "changelog": "https://github.com/ellipse2v/jeedom-meteo/blob/main/docs/fr_FR/changelog.md"
+}

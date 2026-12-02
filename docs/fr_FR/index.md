@@ -1,0 +1,140 @@
+# Plugin Météo Ville
+
+Prévisions météo par ville pour Jeedom, avec la même logique que le site
+[ellipse2v.github.io/meteo](https://ellipse2v.github.io/meteo/) :
+
+- prévisions [Open-Meteo](https://open-meteo.com/) (sans clé), Météo-France AROME/ARPEGE par défaut,
+  DMI HARMONIE en Islande, ou le modèle de votre choix ; le meilleur modèle Open-Meteo complète ce que
+  le modèle choisi ne fournit pas (jours suivants, probabilité de pluie) ;
+- correction des températures par une station de mesure proche : l'erreur moyenne du modèle à la
+  station sur les 3 derniers jours est retirée des prévisions (au plus 5 °C) ;
+- commandes info (température, ressenti, conditions, min/max du jour et du lendemain, pluie, vent…) ;
+- bulletin texte en français, envoyable à heure fixe vers Telegram ou toute commande de type message.
+
+## Installation
+
+Plugin hors Market : copiez le dossier dans `plugins/meteoville` de Jeedom (ou installez-le depuis
+GitHub via *Plugins → Gestion des plugins → Sources GitHub*, identifiant `meteoville`), puis activez-le.
+Aucune dépendance : seulement PHP avec curl, déjà présent dans Jeedom.
+
+## Ajouter une ville
+
+*Plugins → Météo → Météo Ville → Ajouter une ville*, puis :
+
+| Champ | Rôle |
+| --- | --- |
+| Pays / Ville | Liste des villes du site (`core/config/cities.json`) : coordonnées, altitude, modèle et station sont repris automatiquement. Choisissez « Autre lieu » pour saisir des coordonnées. |
+| Nom affiché | Nom de la ville dans le bulletin. |
+| Latitude / longitude | En degrés décimaux (clic droit sur la plupart des cartes). |
+| Altitude | Facultative. Utile en montagne : les modèles sont ramenés à cette altitude. |
+| Modèle | Automatique (Météo-France en France, DMI en Islande, meilleur modèle ailleurs) ou un modèle précis. |
+| Correction par la station | Active par défaut. |
+| Station de mesure | Facultative. Vide : station de la liste des villes, sinon la plus proche à moins de 25 km (France : réseau Météo-France, Islande : Veðurstofa Íslands). Pour forcer une station, indiquez son fournisseur et son numéro (ex. Météo-France `94068001`). |
+
+Les prévisions sont mises à jour toutes les 30 minutes (et à chaque sauvegarde), l'erreur des modèles à
+la station toutes les 3 heures. En France les mesures publiées par Météo-France ont 6 à 30 heures de
+retard : c'est suffisant pour mesurer l'erreur des modèles, mais la « température mesurée » n'est pas
+une valeur en temps réel. En Islande elles sont horaires.
+
+## Commandes
+
+| Commande | Type | Contenu |
+| --- | --- | --- |
+| Température, Ressenti | numérique, °C | Heure en cours, corrigées par la station |
+| Conditions, Code météo | texte, numérique | Libellé français et code WMO de l'heure en cours |
+| Humidité, Nébulosité | numérique, % | |
+| Vent, Rafales, Direction du vent | numérique | km/h, degrés ; « Direction du vent (texte) » : N, NE, E… |
+| Pluie (heure), Probabilité de pluie | numérique | mm, % |
+| Min / Max / Pluie / Probabilité pluie / Vent max / Rafales max / Conditions aujourd'hui | | Journée en cours |
+| Les mêmes pour demain | | |
+| Lever / Coucher du soleil, Indice UV max | | Aujourd'hui |
+| Station, Température mesurée, Heure de la mesure | | Dernière mesure de la station |
+| Correction appliquée | numérique, °C | Décalage appliqué au modèle principal (0 si pas de correction) |
+| Modèle | texte | Modèle principal |
+| Bulletin | texte | Reste de la journée puis demain ; demain seulement après 18 h |
+| Bulletin aujourd'hui, Bulletin demain | texte | |
+| Mise à jour | texte | Date de la dernière mise à jour |
+| Rafraîchir | action | Met à jour tout de suite |
+| Envoyer le bulletin | action | Envoie le bulletin vers les commandes configurées dans l'équipement |
+
+Exemple de bulletin :
+
+```
+📍 Météo Saint-Maur-des-Fossés, mercredi 2 décembre à 7h
+☁️ Maintenant : 4° (ressenti 1°), couvert, vent SO 15 km/h
+🌡️ Mesuré à Saint-Maur (ST-MAUR) : 5° à 1h
+
+🌧️ Aujourd'hui : Pluie faible, 3° / 9°, 2,4 mm (70 %), vent SO 20 km/h, rafales 55
+☁️ Matin : Couvert, 4° à 6°, sec, vent 15 km/h
+⛅ Midi : Partiellement nuageux, 7° à 8°, sec, vent 15 km/h
+🌧️ Après-midi : Pluie faible, 7° à 9°, 2,4 mm (70 %), vent 15 km/h, rafales 55
+⛅ Soirée : Partiellement nuageux, 4° à 6°, sec, vent 15 km/h
+🌅 Coucher du soleil 16h54
+
+⛅ Demain jeudi 3 : Partiellement nuageux, 2° / 9°, sec, vent SO 20 km/h
+…
+ℹ️ Modèle : Météo-France AROME/ARPEGE, corrigé de −0,8 °C (station Saint-Maur (ST-MAUR)).
+```
+
+## Recevoir le bulletin sur Telegram
+
+Prérequis : le plugin **Telegram** est installé, son bot configuré, et vous avez écrit au bot une
+première fois pour qu'il crée la commande à votre nom (ex. `#[Maison][Telegram][Sylvain]#`).
+
+### Méthode 1 : dans l'équipement (le plus simple)
+
+Dans la section *Bulletin* de la ville :
+
+1. **Envoyer à** : cliquez sur l'icône liste et choisissez la commande Telegram (plusieurs commandes
+   possibles, séparées par `&&`).
+2. **Programmation** : expression cron, par exemple `0 7 * * *` pour 7 h 00 tous les jours,
+   `30 6 * * 1-5` pour 6 h 30 en semaine, `0 7,19 * * *` pour 7 h et 19 h.
+3. **Contenu** : reste de la journée puis demain (défaut), aujourd'hui ou demain.
+4. **Titre** (facultatif) : passé dans le champ titre de la commande, le plugin Telegram y lit ses
+   options, par exemple `disable_notification=1` pour un envoi silencieux.
+
+Sauvegardez. Le bouton **Voir le bulletin** affiche le texte qui sera envoyé, et la commande
+**Envoyer le bulletin** (onglet Commandes → Tester) l'envoie tout de suite.
+
+### Méthode 2 : un scénario (pour choisir la ville ou l'heure ailleurs)
+
+Créez un scénario :
+
+- **Mode** : programmé, **Programmation** : `0 7 * * *` (7 h 00 tous les jours).
+- **Bloc Action** :
+  - `#[Maison][Météo Saint-Maur][Rafraîchir]#` (facultatif : force des données fraîches) ;
+  - action `#[Maison][Telegram][Sylvain]#`, **Message** : `#[Maison][Météo Saint-Maur][Bulletin]#`.
+
+Variante avec une ville choisie dans une variable (par exemple réglée par un autre scénario, un
+virtuel ou une interaction) :
+
+- **Bloc SI** `variable(ville_meteo) == "islande"`
+  - **ALORS** : Telegram, message `#[Maison][Météo Vík][Bulletin demain]#`
+  - **SINON** : Telegram, message `#[Maison][Météo Saint-Maur][Bulletin]#`
+
+Variante sur événement (alerte pluie) : scénario déclenché par
+`#[Maison][Météo Saint-Maur][Probabilité pluie demain]#`, bloc SI
+`#[Maison][Météo Saint-Maur][Probabilité pluie demain]# >= 70`, action Telegram avec le message
+`Pluie probable demain : #[Maison][Météo Saint-Maur][Pluie demain]# mm`.
+
+Les noms entre crochets sont ceux de votre installation : utilisez le bouton de sélection de commande
+de l'éditeur de scénario plutôt que de les taper.
+
+## Ajouter des villes à la liste
+
+La liste vient de `core/config/cities.json`, le même fichier que le site (même format, documenté dans
+le README du site). Une mise à jour du plugin écrase ce fichier : pour une ville personnelle, préférez
+« Autre lieu » avec ses coordonnées.
+
+## Dépannage
+
+Le log `meteoville` (niveau *Debug* dans *Configuration du plugin → Logs*) indique la station utilisée,
+l'erreur de chaque modèle et les appels en échec. Jeedom doit pouvoir joindre `api.open-meteo.com`,
+`www.data.gouv.fr`, `tabular-api.data.gouv.fr`, `geo.api.gouv.fr` et `api.vedur.is`.
+
+## Sources et licences des données
+
+- Prévisions : [Open-Meteo](https://open-meteo.com/), CC BY 4.0, usage non commercial gratuit.
+- Mesures France : Météo-France, « Données climatologiques de base horaires » sur
+  [meteo.data.gouv.fr](https://meteo.data.gouv.fr/), Licence Ouverte 2.0.
+- Mesures Islande : [Veðurstofa Íslands](https://www.vedur.is/).

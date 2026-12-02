@@ -1,0 +1,763 @@
+<?php
+
+/* Weather engine of the meteoville plugin.
+ *
+ * Port of the logic of the static weather site (ellipse2v/meteo): Open-Meteo forecast with two
+ * models merged value by value, station observations (Météo-France on data.gouv.fr, Veðurstofa
+ * Íslands), model bias at the station and temperature correction, French text bulletin.
+ *
+ * Pure PHP with no Jeedom dependency, so it can be tested on its own (see tests/). HTTP goes
+ * through an injectable callable: function (string $url): array (decoded JSON), throws on error.
+ *
+ * Times: Open-Meteo forecast times are in the city's local time (timezone=auto); observation
+ * times and model values at the station are in UTC. Keys look like "YYYY-MM-DDTHH:00".
+ */
+
+class meteovilleEngine {
+  const FORECAST_URL = 'https://api.open-meteo.com/v1/forecast';
+  const MF_DATASET = '6569b4473bedf2e7abad3b72'; // "Données climatologiques de base - horaires"
+  const DATAGOUV_RESOURCES = 'https://www.data.gouv.fr/api/2/datasets/6569b4473bedf2e7abad3b72/resources/';
+  const TABULAR = 'https://tabular-api.data.gouv.fr/api/resources';
+  const GEO_API = 'https://geo.api.gouv.fr/communes';
+  const IMO_API = 'https://api.vedur.is/weather';
+  const MAX_DISTANCE_KM = 25;
+  const MAX_CORRECTION = 5;
+  const USER_AGENT = 'jeedom-meteoville/1.0';
+
+  const HOURLY = array(
+    'temperature_2m', 'apparent_temperature', 'relative_humidity_2m', 'precipitation',
+    'precipitation_probability', 'weather_code', 'cloud_cover', 'wind_speed_10m',
+    'wind_direction_10m', 'wind_gusts_10m', 'is_day',
+  );
+  const DAILY = array(
+    'weather_code', 'temperature_2m_max', 'temperature_2m_min', 'apparent_temperature_max',
+    'apparent_temperature_min', 'precipitation_sum', 'precipitation_probability_max',
+    'precipitation_hours', 'wind_speed_10m_max', 'wind_gusts_10m_max',
+    'wind_direction_10m_dominant', 'sunrise', 'sunset', 'uv_index_max',
+  );
+
+  // Same list as models.js of the site.
+  const MODELS = array(
+    'meteofrance_seamless' => 'Météo-France AROME/ARPEGE',
+    'meteofrance_arome_france_hd' => 'Météo-France AROME HD (1,5 km)',
+    'meteofrance_arpege_europe' => 'Météo-France ARPEGE Europe',
+    'icon_d2' => 'DWD ICON-D2 (2 km)',
+    'icon_eu' => 'DWD ICON-EU',
+    'meteoswiss_icon_ch1' => 'MeteoSwiss ICON-CH1 (1 km)',
+    'italia_meteo_arpae_icon_2i' => 'ItaliaMeteo ICON-2I',
+    'dmi_harmonie_arome_europe' => 'DMI HARMONIE AROME (2 km, Islande et nord)',
+    'ecmwf_ifs025' => 'ECMWF IFS',
+    'ecmwf_aifs025_single' => 'ECMWF AIFS (IA)',
+    'ukmo_seamless' => 'Met Office UKMO',
+    'gfs_seamless' => 'NOAA GFS',
+  );
+
+  const DEFAULT_MODELS = array('shortRange' => 'meteofrance_seamless', 'fallback' => 'best_match');
+
+  const PROVIDERS = array(
+    'meteofrance' => 'Météo-France',
+    'imo' => 'Veðurstofa Íslands',
+  );
+
+  // WMO code => [French label, kind]
+  const CODES = array(
+    0 => array('Ciel dégagé', 'clear'), 1 => array('Peu nuageux', 'partly'),
+    2 => array('Partiellement nuageux', 'partly'), 3 => array('Couvert', 'cloud'),
+    45 => array('Brouillard', 'fog'), 48 => array('Brouillard givrant', 'fog'),
+    51 => array('Bruine faible', 'drizzle'), 53 => array('Bruine', 'drizzle'), 55 => array('Bruine forte', 'drizzle'),
+    56 => array('Bruine verglaçante', 'sleet'), 57 => array('Bruine verglaçante forte', 'sleet'),
+    61 => array('Pluie faible', 'rain'), 63 => array('Pluie', 'rain'), 65 => array('Pluie forte', 'rain'),
+    66 => array('Pluie verglaçante', 'sleet'), 67 => array('Pluie verglaçante forte', 'sleet'),
+    71 => array('Neige faible', 'snow'), 73 => array('Neige', 'snow'), 75 => array('Neige forte', 'snow'),
+    77 => array('Grains de neige', 'snow'),
+    80 => array('Averses faibles', 'showers'), 81 => array('Averses', 'showers'), 82 => array('Averses violentes', 'showers'),
+    85 => array('Averses de neige', 'snow'), 86 => array('Fortes averses de neige', 'snow'),
+    95 => array('Orage', 'storm'), 96 => array('Orage avec grêle', 'storm'), 99 => array('Orage avec forte grêle', 'storm'),
+  );
+
+  const EMOJI = array(
+    'clear' => '☀️', 'night' => '🌙', 'partly' => '⛅', 'cloud' => '☁️', 'fog' => '🌫️', 'drizzle' => '🌦️',
+    'rain' => '🌧️', 'showers' => '🌦️', 'sleet' => '🌨️', 'snow' => '❄️', 'storm' => '⛈️',
+  );
+
+  // Parts of the day used by the site: [label, first hour, last hour]
+  const PERIODS = array(
+    array('Matin', 6, 11), array('Midi', 12, 13), array('Après-midi', 14, 18), array('Soirée', 19, 23),
+  );
+
+  /** @var callable */
+  private $http;
+
+  public function __construct($http = null) {
+    $this->http = $http ?: array(__CLASS__, 'httpGetJson');
+  }
+
+  public static function httpGetJson($url) {
+    $ch = curl_init($url);
+    curl_setopt_array($ch, array(
+      CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_TIMEOUT => 30,
+      CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_USERAGENT => self::USER_AGENT,
+      CURLOPT_HTTPHEADER => array('Accept: application/json'),
+    ));
+    $body = curl_exec($ch);
+    $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $err = curl_error($ch);
+    curl_close($ch);
+    $host = parse_url($url, PHP_URL_HOST);
+    if ($body === false) throw new Exception($host . ' : ' . $err);
+    $json = json_decode($body, true);
+    if ($code < 200 || $code >= 300) {
+      $reason = is_array($json) && isset($json['reason']) ? ' ' . $json['reason'] : '';
+      throw new Exception($host . ' : HTTP ' . $code . $reason);
+    }
+    if (!is_array($json)) throw new Exception($host . ' : réponse JSON invalide');
+    return $json;
+  }
+
+  private function get($url) {
+    return call_user_func($this->http, $url);
+  }
+
+  private static function query($params) {
+    $out = array();
+    foreach ($params as $k => $v) {
+      if ($v === null) continue;
+      $out[] = $k . '=' . rawurlencode(is_array($v) ? implode(',', $v) : (string) $v);
+    }
+    return implode('&', $out);
+  }
+
+  // ---------- cities.json ----------
+
+  /** Countries and cities of a cities.json file (same format as the site), models cascaded. */
+  public static function loadCities($file) {
+    $raw = json_decode(@file_get_contents($file), true);
+    if (!is_array($raw)) return array();
+    $models = self::cascadeModels(isset($raw['models']) ? $raw['models'] : null, self::DEFAULT_MODELS);
+    $groups = isset($raw['countries']) && is_array($raw['countries']) ? $raw['countries'] : array();
+    if (isset($raw['cities']) && is_array($raw['cities'])) $groups[] = array('id' => 'autres', 'name' => 'Autres', 'cities' => $raw['cities']);
+    $countries = array();
+    foreach ($groups as $g) {
+      if (!isset($g['id'], $g['name']) || !preg_match('/^[a-z0-9][a-z0-9-]{0,63}$/', $g['id'])) continue;
+      $gm = self::cascadeModels(isset($g['models']) ? $g['models'] : null, $models);
+      $cities = array();
+      foreach ((isset($g['cities']) ? $g['cities'] : array()) as $c) {
+        if (!isset($c['id'], $c['name'], $c['lat'], $c['lon'])) continue;
+        $city = array(
+          'id' => $c['id'], 'name' => $c['name'], 'lat' => (float) $c['lat'], 'lon' => (float) $c['lon'],
+          'models' => self::cascadeModels(isset($c['models']) ? $c['models'] : null, $gm),
+        );
+        if (isset($c['elevation']) && is_numeric($c['elevation'])) $city['elevation'] = (float) $c['elevation'];
+        if (isset($c['stations']) && is_array($c['stations'])) $city['stations'] = $c['stations'];
+        $cities[] = $city;
+      }
+      $countries[] = array('id' => $g['id'], 'name' => $g['name'], 'models' => $gm, 'cities' => $cities);
+    }
+    return $countries;
+  }
+
+  private static function cascadeModels($raw, $base) {
+    $out = $base;
+    if (is_array($raw)) {
+      foreach (array_keys(self::DEFAULT_MODELS) as $k) {
+        if (isset($raw[$k]) && preg_match('/^[a-z0-9_]{1,64}$/', $raw[$k])) $out[$k] = $raw[$k];
+      }
+    }
+    return $out;
+  }
+
+  public static function modelName($id) {
+    if (isset(self::MODELS[$id])) return self::MODELS[$id];
+    if ($id === 'best_match') return 'meilleur modèle Open-Meteo';
+    return (string) $id;
+  }
+
+  // ---------- forecast ----------
+
+  /** Merge "variable_model" series into one series per variable; source[i] = model of sourceVar. */
+  public static function mergeModels($block, $vars, $models, $sourceVar) {
+    $out = array('time' => $block['time']);
+    $source = array();
+    $multi = count($models) > 1;
+    foreach ($vars as $v) {
+      $series = array();
+      foreach ($models as $m) {
+        $key = $multi ? $v . '_' . $m : $v;
+        $series[] = isset($block[$key]) ? $block[$key] : array();
+      }
+      $values = array();
+      foreach ($block['time'] as $i => $t) {
+        $val = null;
+        foreach ($series as $k => $s) {
+          if (isset($s[$i]) && $s[$i] !== null) {
+            $val = $s[$i];
+            if ($v === $sourceVar) $source[$i] = $models[$k];
+            break;
+          }
+        }
+        $values[] = $val;
+      }
+      $out[$v] = $values;
+    }
+    $out['source'] = $source;
+    return $out;
+  }
+
+  /** $city: lat, lon, elevation?, models {shortRange, fallback}. */
+  public function fetchForecast($city, $days = 3) {
+    $models = array_values(array_unique(array($city['models']['shortRange'], $city['models']['fallback'])));
+    $url = self::FORECAST_URL . '?' . self::query(array(
+      'latitude' => $city['lat'], 'longitude' => $city['lon'],
+      'elevation' => isset($city['elevation']) ? $city['elevation'] : null,
+      'hourly' => self::HOURLY, 'daily' => self::DAILY, 'models' => $models,
+      'timezone' => 'auto', 'forecast_days' => $days, 'wind_speed_unit' => 'kmh',
+    ));
+    $raw = $this->get($url);
+    if (!isset($raw['hourly']['time'], $raw['daily']['time'])) throw new Exception('Open-Meteo : réponse incomplète');
+    return array(
+      'timezone' => isset($raw['timezone']) ? $raw['timezone'] : 'UTC',
+      'utcOffset' => isset($raw['utc_offset_seconds']) ? (int) $raw['utc_offset_seconds'] : 0,
+      'elevation' => isset($raw['elevation']) ? $raw['elevation'] : null,
+      'models' => $models,
+      'hourly' => self::mergeModels($raw['hourly'], self::HOURLY, $models, 'temperature_2m'),
+      'daily' => self::mergeModels($raw['daily'], self::DAILY, $models, 'temperature_2m_max'),
+    );
+  }
+
+  // ---------- stations ----------
+
+  public static function distanceKm($lat1, $lon1, $lat2, $lon2) {
+    $r = M_PI / 180;
+    $a = pow(sin(($lat2 - $lat1) * $r / 2), 2) + cos($lat1 * $r) * cos($lat2 * $r) * pow(sin(($lon2 - $lon1) * $r / 2), 2);
+    return 2 * 6371 * asin(sqrt($a));
+  }
+
+  public static function providerFor($city) {
+    $lat = $city['lat'];
+    $lon = $city['lon'];
+    if ($lat > 41 && $lat < 51.2 && $lon > -5.3 && $lon < 9.7) return 'meteofrance';
+    if ($lat > 63 && $lat < 67 && $lon > -25 && $lon < -13) return 'imo';
+    return null;
+  }
+
+  private static function mfDepartement($id) {
+    return substr(str_pad((string) $id, 8, '0', STR_PAD_LEFT), 0, 2);
+  }
+
+  private $mfResources = array();
+  private $imoStations = null;
+
+  /** Id of the data.gouv.fr resource holding the latest hourly file of a département. */
+  public function mfResource($dep) {
+    if (isset($this->mfResources[$dep])) return $this->mfResources[$dep];
+    $prefix = 'HOR_departement_' . $dep . '_periode_';
+    $j = $this->get(self::DATAGOUV_RESOURCES . '?q=' . rawurlencode($prefix) . '&page_size=50');
+    $best = null;
+    foreach ((isset($j['data']) ? $j['data'] : array()) as $r) {
+      if (!isset($r['title']) || strpos($r['title'], $prefix) !== 0) continue;
+      if ($best === null || strcmp($r['title'], $best['title']) > 0) $best = $r;
+    }
+    if ($best === null) throw new Exception('Météo-France : pas de fichier horaire pour le département ' . $dep);
+    return $this->mfResources[$dep] = $best['id'];
+  }
+
+  /** Lets the caller provide resource ids it cached itself (département => id). */
+  public function setMfResources($map) {
+    if (is_array($map)) $this->mfResources = $map + $this->mfResources;
+  }
+
+  public function getMfResources() {
+    return $this->mfResources;
+  }
+
+  private function mfRows($dep, $params) {
+    $rid = $this->mfResource($dep);
+    $j = $this->get(self::TABULAR . '/' . $rid . '/data/?' . http_build_query($params));
+    return isset($j['data']) ? $j['data'] : array();
+  }
+
+  private function mfNearest($city) {
+    $communes = $this->get(self::GEO_API . '?lat=' . $city['lat'] . '&lon=' . $city['lon'] . '&fields=codeDepartement&format=json');
+    $dep = isset($communes[0]['codeDepartement']) ? $communes[0]['codeDepartement'] : null;
+    if (!$dep) return array();
+    $rows = $this->mfRows(preg_match('/^2[AB]$/', $dep) ? '20' : $dep, array('AAAAMMJJHH__sort' => 'desc', 'page_size' => 200));
+    $seen = array();
+    foreach ($rows as $r) {
+      if (isset($seen[$r['NUM_POSTE']]) || !isset($r['T'])) continue;
+      $seen[$r['NUM_POSTE']] = array(
+        'provider' => 'meteofrance', 'id' => (string) $r['NUM_POSTE'], 'name' => $r['NOM_USUEL'],
+        'lat' => $r['LAT'], 'lon' => $r['LON'], 'elevation' => $r['ALTI'],
+      );
+    }
+    return array_values($seen);
+  }
+
+  private function mfObservations(&$station, $hours) {
+    $rows = $this->mfRows(self::mfDepartement($station['id']), array(
+      'NUM_POSTE__exact' => $station['id'], 'AAAAMMJJHH__sort' => 'desc', 'page_size' => min(200, $hours),
+    ));
+    if ($rows && !isset($station['lat'])) {
+      $station += array('name' => $rows[0]['NOM_USUEL'], 'lat' => $rows[0]['LAT'], 'lon' => $rows[0]['LON'], 'elevation' => $rows[0]['ALTI']);
+    }
+    $obs = array();
+    foreach (array_reverse($rows) as $r) {
+      $k = (string) $r['AAAAMMJJHH'];
+      $obs[] = array(
+        'time' => substr($k, 0, 4) . '-' . substr($k, 4, 2) . '-' . substr($k, 6, 2) . 'T' . substr($k, 8, 2) . ':00', // UTC
+        't' => self::num($r, 'T'), 'rain' => self::num($r, 'RR1'),
+        'wind' => isset($r['FF']) ? $r['FF'] * 3.6 : null, 'gust' => isset($r['FXI']) ? $r['FXI'] * 3.6 : null,
+        'dir' => self::num($r, 'DD'), 'rh' => self::num($r, 'U'),
+      );
+    }
+    return $obs;
+  }
+
+  private static function num($row, $key) {
+    return isset($row[$key]) && is_numeric($row[$key]) ? (float) $row[$key] : null;
+  }
+
+  public function imoStationList() {
+    if ($this->imoStations === null) $this->imoStations = $this->get(self::IMO_API . '/stations?active=true');
+    return $this->imoStations;
+  }
+
+  private function imoNearest() {
+    $out = array();
+    foreach ($this->imoStationList() as $s) {
+      if (!isset($s['type']) || $s['type'] !== 'sj') continue; // automatic stations, hourly
+      $out[] = array('provider' => 'imo', 'id' => (string) $s['station'], 'name' => $s['name'], 'lat' => $s['lat'], 'lon' => $s['lon'],
+        'elevation' => isset($s['ele']) ? $s['ele'] : null, 'owner' => isset($s['owner']) ? $s['owner'] : null);
+    }
+    return $out;
+  }
+
+  private function imoObservations(&$station, $hours) {
+    if (!isset($station['lat'])) {
+      foreach ($this->imoStationList() as $s) {
+        if ((string) $s['station'] === (string) $station['id']) {
+          $station += array('name' => $s['name'], 'lat' => $s['lat'], 'lon' => $s['lon'], 'elevation' => isset($s['ele']) ? $s['ele'] : null);
+          break;
+        }
+      }
+    }
+    $from = gmdate('Y-m-d\TH:00:00', time() - $hours * 3600);
+    $rows = $this->get(self::IMO_API . '/observations/aws/hour?station_id=' . rawurlencode($station['id']) . '&parameters=basic&format=json&day_from=' . $from);
+    $obs = array();
+    foreach ($rows as $r) {
+      $obs[] = array(
+        'time' => substr($r['time'], 0, 16), // UTC
+        't' => self::num($r, 't'), 'rain' => self::num($r, 'r'),
+        'wind' => isset($r['f']) ? $r['f'] * 3.6 : null, 'gust' => isset($r['fg']) ? $r['fg'] * 3.6 : null,
+        'dir' => self::num($r, 'd'), 'rh' => self::num($r, 'rh'),
+      );
+    }
+    return $obs;
+  }
+
+  /** Stations of a city (pinned ones, or the nearest within 25 km), nearest first, with distance. */
+  public function cityStations($city) {
+    $list = isset($city['stations']) && $city['stations'] ? $city['stations'] : null;
+    if (!$list) {
+      $provider = self::providerFor($city);
+      $all = $provider === 'meteofrance' ? $this->mfNearest($city) : ($provider === 'imo' ? $this->imoNearest() : array());
+      $list = array();
+      foreach ($all as $s) {
+        $s['distance'] = self::distanceKm($city['lat'], $city['lon'], $s['lat'], $s['lon']);
+        if ($s['distance'] <= self::MAX_DISTANCE_KM) $list[] = $s;
+      }
+      usort($list, function ($a, $b) { return $a['distance'] < $b['distance'] ? -1 : 1; });
+      $list = array_slice($list, 0, 3);
+    }
+    foreach ($list as &$s) {
+      $s['id'] = (string) $s['id'];
+      if (!isset($s['distance']) && isset($s['lat'], $s['lon'])) $s['distance'] = self::distanceKm($city['lat'], $city['lon'], $s['lat'], $s['lon']);
+    }
+    return $list;
+  }
+
+  /** Hourly observations of the last hours, oldest first, UTC keys. The station may be completed (name, position). */
+  public function fetchObservations(&$station, $hours = 96) {
+    $obs = $station['provider'] === 'imo' ? $this->imoObservations($station, $hours) : $this->mfObservations($station, $hours);
+    return array_values(array_filter($obs, function ($o) { return $o['t'] !== null || $o['rain'] !== null; }));
+  }
+
+  /** Temperature of each model at the station over the last days, UTC. */
+  public function fetchModelsAtStation($station, $modelIds, $pastDays = 3) {
+    $q = array(
+      'latitude' => $station['lat'], 'longitude' => $station['lon'], 'hourly' => 'temperature_2m',
+      'models' => $modelIds, 'past_days' => $pastDays, 'forecast_days' => 1, 'timezone' => 'GMT',
+      'elevation' => isset($station['elevation']) ? $station['elevation'] : null,
+    );
+    $raw = $this->get(self::FORECAST_URL . '?' . self::query($q));
+    $series = array();
+    foreach ($modelIds as $m) {
+      $key = count($modelIds) > 1 ? 'temperature_2m_' . $m : 'temperature_2m';
+      if (!isset($raw['hourly'][$key])) continue;
+      $v = $raw['hourly'][$key];
+      if (count(array_filter($v, function ($x) { return $x !== null; }))) $series[$m] = $v;
+    }
+    return array('time' => $raw['hourly']['time'], 'series' => $series);
+  }
+
+  /** Mean error (bias) and mean absolute error of each model; at least 12 matching hours. */
+  public static function scoreModels($obs, $atStation, $nowUtc) {
+    $measured = array();
+    foreach ($obs as $o) {
+      if ($o['t'] !== null && strcmp($o['time'], $nowUtc) <= 0) $measured[$o['time']] = $o['t'];
+    }
+    $scores = array();
+    foreach ($atStation['series'] as $m => $values) {
+      $errors = array();
+      foreach ($atStation['time'] as $i => $t) {
+        if (!isset($measured[$t]) || !isset($values[$i])) continue;
+        $errors[] = $values[$i] - $measured[$t];
+      }
+      $n = count($errors);
+      if ($n < 12) continue;
+      $bias = array_sum($errors) / $n;
+      $abs = 0;
+      $absCorr = 0;
+      foreach ($errors as $e) {
+        $abs += abs($e);
+        $absCorr += abs($e - $bias);
+      }
+      $scores[$m] = array('n' => $n, 'bias' => $bias, 'mae' => $abs / $n, 'maeCorrected' => $absCorr / $n);
+    }
+    return $scores;
+  }
+
+  public static function correctionFor($scores, $model) {
+    if (!isset($scores[$model])) return 0.0;
+    return max(-self::MAX_CORRECTION, min(self::MAX_CORRECTION, $scores[$model]['bias']));
+  }
+
+  /**
+   * First station of the city with enough measurements, its last observation and the scores of
+   * $modelIds. Returns null when no station is usable.
+   */
+  public function loadStation($city, $modelIds) {
+    foreach ($this->cityStations($city) as $station) {
+      try {
+        $obs = $this->fetchObservations($station, 96);
+        $temps = array_filter($obs, function ($o) { return $o['t'] !== null; });
+        if (count($temps) < 12 || !isset($station['lat'])) continue;
+        $atStation = $this->fetchModelsAtStation($station, $modelIds, 3);
+        $scores = self::scoreModels($obs, $atStation, gmdate('Y-m-d\TH:00'));
+        $last = end($temps);
+        return array('station' => $station, 'last' => $last, 'scores' => $scores);
+      } catch (Exception $e) {
+        // try the next station
+      }
+    }
+    return null;
+  }
+
+  /** Subtract each model's bias from the temperatures it produced. */
+  public static function applyCorrection($forecast, $scores) {
+    if (!$scores) return $forecast;
+    $fallback = end($forecast['models']);
+    $fix = function ($values, $source) use ($scores, $fallback) {
+      foreach ($values as $i => $v) {
+        if ($v === null) continue;
+        $values[$i] = $v - self::correctionFor($scores, isset($source[$i]) ? $source[$i] : $fallback);
+      }
+      return $values;
+    };
+    foreach (array('temperature_2m', 'apparent_temperature') as $v) {
+      $forecast['hourly'][$v] = $fix($forecast['hourly'][$v], $forecast['hourly']['source']);
+    }
+    foreach (array('temperature_2m_max', 'temperature_2m_min', 'apparent_temperature_max', 'apparent_temperature_min') as $v) {
+      $forecast['daily'][$v] = $fix($forecast['daily'][$v], $forecast['daily']['source']);
+    }
+    $forecast['corrected'] = true;
+    return $forecast;
+  }
+
+  // ---------- summaries ----------
+
+  /** Current local hour of the forecast's city, "YYYY-MM-DDTHH:00". */
+  public static function localHourKey($forecast, $now = null) {
+    $now = $now === null ? time() : $now;
+    try {
+      $d = new DateTime('@' . $now);
+      $d->setTimezone(new DateTimeZone($forecast['timezone']));
+      return $d->format('Y-m-d\TH:00');
+    } catch (Exception $e) {
+      return gmdate('Y-m-d\TH:00', $now + $forecast['utcOffset']);
+    }
+  }
+
+  public static function utcToLocal($utcKey, $offsetSec) {
+    $t = gmmktime((int) substr($utcKey, 11, 2), 0, 0, (int) substr($utcKey, 5, 2), (int) substr($utcKey, 8, 2), (int) substr($utcKey, 0, 4));
+    return gmdate('Y-m-d\TH:00', $t + $offsetSec);
+  }
+
+  public static function codeLabel($code) {
+    return $code !== null && isset(self::CODES[(int) $code]) ? self::CODES[(int) $code][0] : '—';
+  }
+
+  public static function codeEmoji($code, $isDay = true) {
+    $kind = $code !== null && isset(self::CODES[(int) $code]) ? self::CODES[(int) $code][1] : 'cloud';
+    if ($kind === 'clear' && !$isDay) $kind = 'night';
+    return self::EMOJI[$kind];
+  }
+
+  /** Most severe precipitation code if any, else the most frequent sky code. */
+  public static function dominantCode($codes) {
+    $valid = array_values(array_filter($codes, function ($c) { return $c !== null; }));
+    if (!$valid) return null;
+    $wet = array_filter($valid, function ($c) { return $c >= 51; });
+    if ($wet) return max($wet);
+    $counts = array_count_values(array_map('intval', $valid));
+    uksort($counts, function ($a, $b) use ($counts) { return $counts[$b] - $counts[$a] ?: $b - $a; });
+    return key($counts);
+  }
+
+  private static function hourIndex($forecast, $key) {
+    $i = array_search($key, $forecast['hourly']['time'], true);
+    return $i === false ? null : $i;
+  }
+
+  private static function dayIndex($forecast, $date) {
+    $i = array_search($date, $forecast['daily']['time'], true);
+    return $i === false ? null : $i;
+  }
+
+  /** Aggregate of hours [from, to] of a local day. */
+  public static function periodStats($forecast, $date, $from, $to) {
+    $h = $forecast['hourly'];
+    $codes = $temps = $rain = $prob = $wind = $gust = array();
+    $isDay = 0;
+    for ($hour = $from; $hour <= $to; $hour++) {
+      $i = self::hourIndex($forecast, sprintf('%sT%02d:00', $date, $hour));
+      if ($i === null) continue;
+      $codes[] = $h['weather_code'][$i];
+      if ($h['temperature_2m'][$i] !== null) $temps[] = $h['temperature_2m'][$i];
+      $rain[] = (float) $h['precipitation'][$i];
+      if ($h['precipitation_probability'][$i] !== null) $prob[] = $h['precipitation_probability'][$i];
+      if ($h['wind_speed_10m'][$i] !== null) $wind[] = $h['wind_speed_10m'][$i];
+      if ($h['wind_gusts_10m'][$i] !== null) $gust[] = $h['wind_gusts_10m'][$i];
+      $isDay += (int) $h['is_day'][$i];
+    }
+    if (!$temps) return null;
+    return array(
+      'code' => self::dominantCode($codes), 'tmin' => min($temps), 'tmax' => max($temps),
+      'rain' => array_sum($rain), 'prob' => $prob ? max($prob) : null,
+      'wind' => $wind ? max($wind) : null, 'gust' => $gust ? max($gust) : null,
+      'isDay' => $isDay * 2 >= count($temps),
+    );
+  }
+
+  public static function dayStats($forecast, $date) {
+    $i = self::dayIndex($forecast, $date);
+    if ($i === null) return null;
+    $d = $forecast['daily'];
+    return array(
+      'date' => $date, 'code' => $d['weather_code'][$i], 'tmin' => $d['temperature_2m_min'][$i], 'tmax' => $d['temperature_2m_max'][$i],
+      'rain' => $d['precipitation_sum'][$i], 'prob' => $d['precipitation_probability_max'][$i],
+      'wind' => $d['wind_speed_10m_max'][$i], 'gust' => $d['wind_gusts_10m_max'][$i],
+      'windDir' => $d['wind_direction_10m_dominant'][$i],
+      'sunrise' => $d['sunrise'][$i], 'sunset' => $d['sunset'][$i], 'uv' => $d['uv_index_max'][$i],
+      'model' => isset($d['source'][$i]) ? $d['source'][$i] : null,
+    );
+  }
+
+  /** Values of the info commands. */
+  public static function summary($forecast, $nowKey) {
+    $h = $forecast['hourly'];
+    $i = self::hourIndex($forecast, $nowKey);
+    if ($i === null) $i = 0;
+    $today = substr($nowKey, 0, 10);
+    $tomorrow = self::nextDay($today);
+    $out = array(
+      'temperature' => self::round1($h['temperature_2m'][$i]),
+      'apparent' => self::round1($h['apparent_temperature'][$i]),
+      'humidity' => $h['relative_humidity_2m'][$i],
+      'weather_code' => $h['weather_code'][$i],
+      'condition' => self::codeLabel($h['weather_code'][$i]),
+      'cloud_cover' => $h['cloud_cover'][$i],
+      'wind' => self::round0($h['wind_speed_10m'][$i]),
+      'wind_direction' => $h['wind_direction_10m'][$i],
+      'wind_cardinal' => self::cardinal($h['wind_direction_10m'][$i]),
+      'gust' => self::round0($h['wind_gusts_10m'][$i]),
+      'precipitation' => $h['precipitation'][$i],
+      'precip_prob' => $h['precipitation_probability'][$i],
+      'model_now' => isset($h['source'][$i]) ? self::modelName($h['source'][$i]) : '',
+    );
+    foreach (array('today' => $today, 'tomorrow' => $tomorrow) as $prefix => $date) {
+      $d = self::dayStats($forecast, $date);
+      $out[$prefix . '_tmin'] = $d ? self::round1($d['tmin']) : null;
+      $out[$prefix . '_tmax'] = $d ? self::round1($d['tmax']) : null;
+      $out[$prefix . '_rain'] = $d ? $d['rain'] : null;
+      $out[$prefix . '_rain_prob'] = $d ? $d['prob'] : null;
+      $out[$prefix . '_wind'] = $d ? self::round0($d['wind']) : null;
+      $out[$prefix . '_gust'] = $d ? self::round0($d['gust']) : null;
+      $out[$prefix . '_condition'] = $d ? self::codeLabel($d['code']) : '';
+      $out[$prefix . '_code'] = $d ? $d['code'] : null;
+      if ($prefix === 'today') {
+        $out['sunrise'] = $d ? self::hhmm($d['sunrise']) : '';
+        $out['sunset'] = $d ? self::hhmm($d['sunset']) : '';
+        $out['uv'] = $d ? $d['uv'] : null;
+      }
+    }
+    return $out;
+  }
+
+  // ---------- bulletin ----------
+
+  const DAYS = array('dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi');
+  const MONTHS = array('', 'janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre');
+  const DIRS = array('N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO');
+
+  public static function nextDay($date) {
+    return gmdate('Y-m-d', gmmktime(12, 0, 0, (int) substr($date, 5, 2), (int) substr($date, 8, 2) + 1, (int) substr($date, 0, 4)));
+  }
+
+  public static function frDate($date, $withMonth = true) {
+    $t = gmmktime(12, 0, 0, (int) substr($date, 5, 2), (int) substr($date, 8, 2), (int) substr($date, 0, 4));
+    $s = self::DAYS[(int) gmdate('w', $t)] . ' ' . (int) gmdate('j', $t);
+    if ((int) gmdate('j', $t) === 1) $s = self::DAYS[(int) gmdate('w', $t)] . ' 1er';
+    return $withMonth ? $s . ' ' . self::MONTHS[(int) gmdate('n', $t)] : $s;
+  }
+
+  public static function cardinal($deg) {
+    if ($deg === null) return '';
+    return self::DIRS[((int) round($deg / 45)) % 8];
+  }
+
+  public static function hhmm($t) {
+    return $t ? str_replace(':', 'h', substr($t, 11, 5)) : '';
+  }
+
+  private static function round1($v) {
+    return $v === null ? null : round($v, 1);
+  }
+
+  private static function round0($v) {
+    return $v === null ? null : round($v);
+  }
+
+  public static function fmtTemp($v) {
+    if ($v === null) return '--';
+    $r = (int) round($v);
+    return ($r === 0 ? '0' : (string) $r) . '°';
+  }
+
+  public static function fmtNum($v, $dec = 1) {
+    if ($v === null) return '--';
+    $s = number_format($v, $dec, ',', ' ');
+    if ($dec > 0) $s = rtrim(rtrim($s, '0'), ',');
+    return $s === '-0' ? '0' : $s;
+  }
+
+  private static function fmtSigned($v) {
+    return ($v >= 0 ? '+' : '−') . self::fmtNum(abs($v));
+  }
+
+  private static function rainText($rain, $prob) {
+    $txt = $rain !== null && $rain >= 0.1 ? self::fmtNum($rain) . ' mm' : 'sec';
+    if ($prob !== null && ($rain >= 0.1 || $prob >= 30)) $txt .= ' (' . (int) $prob . ' %)';
+    return $txt;
+  }
+
+  private static function windText($wind, $gust, $dir = null) {
+    if ($wind === null) return '';
+    $txt = 'vent ' . ($dir !== null ? self::cardinal($dir) . ' ' : '') . (int) round($wind) . ' km/h';
+    if ($gust !== null && $gust >= 40 && $gust > $wind + 10) $txt .= ', rafales ' . (int) round($gust);
+    return $txt;
+  }
+
+  private static function periodLine($label, $p, $emoji) {
+    $temps = (int) round($p['tmin']) === (int) round($p['tmax']) ? self::fmtTemp($p['tmax']) : self::fmtTemp($p['tmin']) . ' à ' . self::fmtTemp($p['tmax']);
+    $parts = array(self::codeLabel($p['code']), $temps, self::rainText($p['rain'], $p['prob']));
+    $w = self::windText($p['wind'], $p['gust']);
+    if ($w) $parts[] = $w;
+    return ($emoji ? self::codeEmoji($p['code'], $p['isDay']) . ' ' : '• ') . $label . ' : ' . implode(', ', $parts);
+  }
+
+  private static function dayLine($label, $d, $emoji) {
+    $parts = array(self::codeLabel($d['code']), self::fmtTemp($d['tmin']) . ' / ' . self::fmtTemp($d['tmax']), self::rainText($d['rain'], $d['prob']));
+    $w = self::windText($d['wind'], $d['gust'], $d['windDir']);
+    if ($w) $parts[] = $w;
+    return ($emoji ? self::codeEmoji($d['code']) . ' ' : '') . $label . ' : ' . implode(', ', $parts);
+  }
+
+  /**
+   * French text bulletin.
+   * $opts: name (city), station (loadStation() result or null), corrected (bool), emoji (bool),
+   *        mode: 'auto' (rest of today, then tomorrow), 'today', 'tomorrow'.
+   */
+  public static function bulletin($forecast, $nowKey, $opts) {
+    $emoji = !isset($opts['emoji']) || $opts['emoji'];
+    $mode = isset($opts['mode']) ? $opts['mode'] : 'auto';
+    $today = substr($nowKey, 0, 10);
+    $hour = (int) substr($nowKey, 11, 2);
+    $tomorrow = self::nextDay($today);
+    $lines = array();
+
+    $title = 'Météo ' . $opts['name'];
+    if ($mode === 'tomorrow') {
+      $lines[] = ($emoji ? '📅 ' : '') . $title . ', demain ' . self::frDate($tomorrow);
+    } else {
+      $lines[] = ($emoji ? '📍 ' : '') . $title . ', ' . self::frDate($today) . ' à ' . $hour . 'h';
+      $i = self::hourIndex($forecast, $nowKey);
+      if ($i !== null) {
+        $h = $forecast['hourly'];
+        $now = 'Maintenant : ' . self::fmtTemp($h['temperature_2m'][$i]);
+        if ($h['apparent_temperature'][$i] !== null && abs($h['apparent_temperature'][$i] - $h['temperature_2m'][$i]) >= 2) {
+          $now .= ' (ressenti ' . self::fmtTemp($h['apparent_temperature'][$i]) . ')';
+        }
+        $now .= ', ' . mb_strtolower(self::codeLabel($h['weather_code'][$i]), 'UTF-8');
+        $w = self::windText($h['wind_speed_10m'][$i], $h['wind_gusts_10m'][$i], $h['wind_direction_10m'][$i]);
+        if ($w) $now .= ', ' . $w;
+        $lines[] = ($emoji ? self::codeEmoji($h['weather_code'][$i], (bool) $h['is_day'][$i]) . ' ' : '') . $now;
+      }
+      if (!empty($opts['station']['last'])) {
+        $st = $opts['station'];
+        $local = self::utcToLocal($st['last']['time'], $forecast['utcOffset']);
+        $lines[] = ($emoji ? '🌡️ ' : '') . 'Mesuré à ' . $st['station']['name'] . ' : ' . self::fmtNum($st['last']['t']) . '° à ' . (int) substr($local, 11, 2) . 'h'
+          . ($local < $today ? ' (hier)' : '');
+      }
+    }
+
+    $days = array();
+    if ($mode === 'today' || ($mode === 'auto' && $hour < 18)) $days[] = array($today, "Aujourd'hui", $hour);
+    if ($mode === 'tomorrow' || $mode === 'auto') $days[] = array($tomorrow, 'Demain ' . self::frDate($tomorrow, false), -1);
+
+    foreach ($days as $day) {
+      list($date, $label, $fromHour) = $day;
+      $d = self::dayStats($forecast, $date);
+      if (!$d) continue;
+      $lines[] = '';
+      $lines[] = self::dayLine($label, $d, $emoji);
+      foreach (self::PERIODS as $per) {
+        if ($per[2] <= $fromHour) continue; // period already over
+        $p = self::periodStats($forecast, $date, max($per[1], $fromHour + 1), $per[2]);
+        if ($p) $lines[] = self::periodLine($per[0], $p, $emoji);
+      }
+      if ($date === $today || $mode === 'tomorrow') {
+        $extra = array();
+        if ($d['sunset'] && $mode !== 'tomorrow') $extra[] = 'coucher du soleil ' . self::hhmm($d['sunset']);
+        if ($mode === 'tomorrow' && $d['sunrise']) $extra[] = 'lever ' . self::hhmm($d['sunrise']) . ', coucher ' . self::hhmm($d['sunset']);
+        if ($d['uv'] !== null && $d['uv'] >= 3) $extra[] = 'UV ' . self::fmtNum($d['uv'], 0);
+        if ($extra) $lines[] = ($emoji ? '🌅 ' : '') . ucfirst(implode(', ', $extra));
+      }
+    }
+
+    $lines[] = '';
+    $models = array_unique(array_filter(array_map(function ($day) use ($forecast) {
+      $d = self::dayStats($forecast, $day[0]);
+      return $d ? $d['model'] : null;
+    }, $days)));
+    $foot = 'Modèle : ' . implode(', ', array_map(array(__CLASS__, 'modelName'), $models ?: $forecast['models']));
+    if (!empty($opts['corrected']) && !empty($opts['station']['scores'])) {
+      $sc = $opts['station']['scores'];
+      $m = $models ? reset($models) : $forecast['models'][0];
+      if (isset($sc[$m])) {
+        $foot .= ', corrigé de ' . self::fmtSigned(-self::correctionFor($sc, $m)) . ' °C (station ' . $opts['station']['station']['name'] . ')';
+      }
+    }
+    $lines[] = ($emoji ? 'ℹ️ ' : '') . $foot . '.';
+    return implode("\n", $lines);
+  }
+}

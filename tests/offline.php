@@ -1,0 +1,148 @@
+<?php
+/* Offline tests of the engine with synthetic Open-Meteo / station answers.
+ * Run: php tests/offline.php   (no network, no Jeedom) */
+
+require_once __DIR__ . '/../core/php/meteovilleEngine.php';
+
+$fails = 0;
+function check($label, $ok) {
+  global $fails;
+  echo ($ok ? 'ok   ' : 'FAIL ') . $label . "\n";
+  if (!$ok) $fails++;
+}
+
+// Fixed "now": 2026-12-02 09:20 UTC = 10:20 in Paris.
+$now = gmmktime(9, 20, 0, 12, 2, 2026);
+$days = array('2026-12-02', '2026-12-03', '2026-12-04');
+
+function forecastFixture($days) {
+  $hourly = array('time' => array());
+  $daily = array('time' => $days);
+  foreach ($days as $di => $d) {
+    for ($h = 0; $h < 24; $h++) $hourly['time'][] = sprintf('%sT%02d:00', $d, $h);
+  }
+  foreach (array('meteofrance_seamless', 'best_match') as $m) {
+    $mf = $m === 'meteofrance_seamless';
+    foreach ($hourly['time'] as $i => $t) {
+      $h = (int) substr($t, 11, 2);
+      $late = $i >= 48; // Météo-France has no data on day 3
+      $temp = 5 + 5 * sin(($h - 9) / 24 * 2 * M_PI) + ($mf ? 0 : 1);
+      $rainy = $i >= 14 && $i <= 17; // rain in the afternoon of day 1
+      $hourly['temperature_2m_' . $m][] = $mf && $late ? null : round($temp, 1);
+      $hourly['apparent_temperature_' . $m][] = $mf && $late ? null : round($temp - 3, 1);
+      $hourly['relative_humidity_2m_' . $m][] = 80;
+      $hourly['precipitation_' . $m][] = $rainy ? 0.6 : 0;
+      $hourly['precipitation_probability_' . $m][] = $mf ? null : ($rainy ? 70 : 10);
+      $hourly['weather_code_' . $m][] = $rainy ? 61 : ($h < 12 ? 3 : 2);
+      $hourly['cloud_cover_' . $m][] = 90;
+      $hourly['wind_speed_10m_' . $m][] = 15;
+      $hourly['wind_direction_10m_' . $m][] = 225;
+      $hourly['wind_gusts_10m_' . $m][] = $rainy ? 55 : 25;
+      $hourly['is_day_' . $m][] = $h >= 8 && $h < 17 ? 1 : 0;
+    }
+    foreach ($days as $di => $d) {
+      $none = $mf && $di == 2;
+      $daily['weather_code_' . $m][] = $di == 0 ? 61 : 2;
+      $daily['temperature_2m_max_' . $m][] = $none ? null : 10.0 + ($mf ? 0 : 1);
+      $daily['temperature_2m_min_' . $m][] = $none ? null : 0.0 + ($mf ? 0 : 1);
+      $daily['apparent_temperature_max_' . $m][] = 7;
+      $daily['apparent_temperature_min_' . $m][] = -3;
+      $daily['precipitation_sum_' . $m][] = $di == 0 ? 2.4 : 0;
+      $daily['precipitation_probability_max_' . $m][] = $mf ? null : ($di == 0 ? 70 : 10);
+      $daily['precipitation_hours_' . $m][] = 4;
+      $daily['wind_speed_10m_max_' . $m][] = 20;
+      $daily['wind_gusts_10m_max_' . $m][] = 55;
+      $daily['wind_direction_10m_dominant_' . $m][] = 225;
+      $daily['sunrise_' . $m][] = $d . 'T08:21';
+      $daily['sunset_' . $m][] = $d . 'T16:54';
+      $daily['uv_index_max_' . $m][] = 1;
+    }
+  }
+  return array('timezone' => 'Europe/Paris', 'utc_offset_seconds' => 3600, 'elevation' => 48, 'hourly' => $hourly, 'daily' => $daily);
+}
+
+// Station: measured = 5 °C flat; models at the station: meteofrance 6.5 (bias +1.5), best_match 4 (bias -1).
+function stationFixtures($now, $url) {
+  if (strpos($url, 'data.gouv.fr/api/2/datasets') !== false) {
+    return array('data' => array(
+      array('id' => 'old', 'title' => 'HOR_departement_94_periode_2020-2024'),
+      array('id' => 'res94', 'title' => 'HOR_departement_94_periode_2025-2026'),
+    ));
+  }
+  if (strpos($url, 'tabular-api') !== false) {
+    if (strpos($url, '/res94/') === false) throw new Exception('wrong resource ' . $url);
+    $rows = array();
+    for ($k = 0; $k < 72; $k++) {
+      $t = $now - 3600 * (6 + $k); // data 6 h old
+      $rows[] = array('NUM_POSTE' => 94068001, 'NOM_USUEL' => 'ST-MAUR', 'LAT' => 48.81, 'LON' => 2.49, 'ALTI' => 48,
+        'AAAAMMJJHH' => (int) gmdate('YmdH', $t), 'T' => 5.0, 'RR1' => 0, 'FF' => 3, 'FXI' => 8, 'DD' => 220, 'U' => 85);
+    }
+    return array('data' => $rows);
+  }
+  if (strpos($url, 'past_days=3') !== false) {
+    $time = $mf = $bm = array();
+    $start = gmmktime(0, 0, 0, (int) gmdate('n', $now), (int) gmdate('j', $now) - 3, (int) gmdate('Y', $now));
+    for ($k = 0; $k < 96; $k++) {
+      $time[] = gmdate('Y-m-d\TH:00', $start + 3600 * $k);
+      $mf[] = 6.5;
+      $bm[] = 4.0;
+    }
+    return array('hourly' => array('time' => $time, 'temperature_2m_meteofrance_seamless' => $mf, 'temperature_2m_best_match' => $bm));
+  }
+  return null;
+}
+
+$calls = array();
+$http = function ($url) use ($now, $days, &$calls) {
+  $calls[] = $url;
+  $st = stationFixtures($now, $url);
+  if ($st !== null) return $st;
+  if (strpos($url, 'api.open-meteo.com/v1/forecast') !== false) return forecastFixture($days);
+  throw new Exception('unexpected URL ' . $url);
+};
+
+$engine = new meteovilleEngine($http);
+$countries = meteovilleEngine::loadCities(__DIR__ . '/../core/config/cities.json');
+check('cities.json: 2 countries', count($countries) === 2);
+$city = $countries[0]['cities'][0];
+check('first city is Saint-Maur', $city['id'] === 'saint-maur-des-fosses');
+check('Iceland uses DMI', $countries[1]['cities'][0]['models']['shortRange'] === 'dmi_harmonie_arome_europe');
+
+$f = $engine->fetchForecast($city, 3);
+check('forecast URL asks both models', strpos($calls[0], 'models=meteofrance_seamless%2Cbest_match') !== false);
+check('merge: day 1 from Météo-France', $f['daily']['source'][0] === 'meteofrance_seamless');
+check('merge: day 3 from best_match', $f['daily']['source'][2] === 'best_match' && $f['daily']['temperature_2m_max'][2] == 11.0);
+check('merge: rain probability filled by best_match', $f['hourly']['precipitation_probability'][15] === 70);
+
+$station = $engine->loadStation($city, array('meteofrance_seamless', 'best_match'));
+check('station found', $station && $station['station']['id'] === '94068001');
+check('station resource is the latest period', strpos(implode(' ', $calls), '/res94/') !== false);
+check('bias meteofrance +1.5', abs($station['scores']['meteofrance_seamless']['bias'] - 1.5) < 1e-9);
+check('bias best_match -1', abs($station['scores']['best_match']['bias'] + 1) < 1e-9);
+
+$fc = meteovilleEngine::applyCorrection($f, $station['scores']);
+check('correction: day 1 max 10 -> 8.5', abs($fc['daily']['temperature_2m_max'][0] - 8.5) < 1e-9);
+check('correction: day 3 max 11 -> 12 (best_match)', abs($fc['daily']['temperature_2m_max'][2] - 12) < 1e-9);
+check('correction capped at 5', meteovilleEngine::correctionFor(array('x' => array('bias' => 9)), 'x') == 5);
+
+$nowKey = meteovilleEngine::localHourKey($fc, $now);
+check('local hour key in Paris', $nowKey === '2026-12-02T10:00');
+$s = meteovilleEngine::summary($fc, $nowKey);
+check('summary today max', $s['today_tmax'] == 8.5);
+check('summary tomorrow condition', $s['tomorrow_condition'] === 'Partiellement nuageux');
+check('summary sunset', $s['sunset'] === '16h54');
+check('dominant code: rain wins', meteovilleEngine::dominantCode(array(2, 3, 61, 3)) === 61);
+check('dominant code: most frequent sky', meteovilleEngine::dominantCode(array(2, 3, 3, 1)) === 3);
+check('number format', meteovilleEngine::fmtNum(2.4) === '2,4' && meteovilleEngine::fmtTemp(-0.3) === '0°');
+check('French date', meteovilleEngine::frDate('2026-12-01') === 'mardi 1er décembre');
+
+$opts = array('name' => $city['name'], 'station' => $station, 'corrected' => true, 'emoji' => true);
+foreach (array('auto', 'today', 'tomorrow') as $mode) {
+  echo "\n----- bulletin $mode -----\n" . meteovilleEngine::bulletin($fc, $nowKey, $opts + array('mode' => $mode)) . "\n";
+}
+$evening = meteovilleEngine::bulletin($fc, '2026-12-02T20:00', array_merge($opts, array('mode' => 'auto', 'emoji' => false)));
+echo "\n----- bulletin auto, 20h, sans emoji -----\n$evening\n\n";
+check('evening bulletin skips today', strpos($evening, "Aujourd'hui") === false && strpos($evening, 'Demain') !== false);
+
+echo $fails ? "\n$fails test(s) en échec\n" : "\nTous les tests passent\n";
+exit($fails ? 1 : 0);
