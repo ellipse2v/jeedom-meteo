@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2 (2026-12-02)
+
+- Tendance 15 jours et indice de fiabilité (ensemble ECMWF, comme sur le site) dans le widget, le bulletin et la commande « Fiabilité demain ».
+- Le bulletin « Aujourd'hui » couvre toute la journée.
+
 ## 1.1 (2026-12-02)
 
 - Widget météo (carte complète ou bande compacte sur un design), aux classes du design personnalisé.

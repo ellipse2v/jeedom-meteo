@@ -56,6 +56,7 @@ class meteoville extends eqLogic {
     'tomorrow_gust' => array('Rafales max demain', 'info', 'numeric', 'km/h', 0, ''),
     'tomorrow_condition' => array('Conditions demain', 'info', 'string', '', 1, 'WEATHER_CONDITION_1'),
     'tomorrow_code' => array('Code météo demain', 'info', 'numeric', '', 0, 'WEATHER_CONDITION_ID_1'),
+    'tomorrow_reliability' => array('Fiabilité demain', 'info', 'string', '', 0, ''),
     'sunrise' => array('Lever du soleil', 'info', 'string', '', 0, 'WEATHER_SUNRISE'),
     'sunset' => array('Coucher du soleil', 'info', 'string', '', 0, 'WEATHER_SUNSET'),
     'uv' => array('Indice UV max', 'info', 'numeric', '', 0, ''),
@@ -210,7 +211,7 @@ class meteoville extends eqLogic {
     } else {
       $provider = meteovilleEngine::providerFor($city);
       $short = $provider === 'imo' ? 'dmi_harmonie_arome_europe' : ($provider === 'meteofrance' ? 'meteofrance_seamless' : 'best_match');
-      $models = array('shortRange' => $short, 'fallback' => 'best_match');
+      $models = array('shortRange' => $short, 'fallback' => 'best_match', 'ensemble' => 'ecmwf_ifs025');
     }
     $model = $this->getConfiguration('model', 'auto');
     if ($model !== 'auto' && $model !== '' && isset(meteovilleEngine::MODELS[$model])) $models['shortRange'] = $model;
@@ -241,7 +242,7 @@ class meteoville extends eqLogic {
     $cached = cache::byKey($key)->getValue(null);
     if (is_array($cached) && isset($cached['at']) && time() - $cached['at'] < self::STATION_TTL) return $cached['data'];
 
-    $ids = array_values(array_unique(array($city['models']['shortRange'], $city['models']['fallback'])));
+    $ids = array_values(array_unique(array($city['models']['shortRange'], $city['models']['fallback'], $city['models']['ensemble'])));
     $data = null;
     try {
       if (empty($city['stations'])) {
@@ -273,13 +274,22 @@ class meteoville extends eqLogic {
     $city = $this->city();
     $engine = $this->engine();
     log::add(__CLASS__, 'debug', $this->getHumanName() . ' : prévisions ' . $city['name'] . ' (' . $city['lat'] . ', ' . $city['lon'] . ') modèle ' . $city['models']['shortRange']);
-    $forecast = $engine->fetchForecast($city, 5); // 5 days for the widget
+    $forecast = $engine->fetchForecast($city, 15); // 15 days for the widget trend
+    $ens = null;
+    try {
+      $ens = $engine->fetchEnsemble($city, 15);
+    } catch (Exception $e) {
+      log::add(__CLASS__, 'warning', $this->getHumanName() . ' : ensemble indisponible : ' . $e->getMessage());
+    }
 
     // the station is shown even when the correction is off
     $correct = (bool) $this->getConfiguration('correction', 1);
     $station = $this->stationData($engine, $city);
     $corrected = $correct && $station && $station['scores'];
-    if ($corrected) $forecast = meteovilleEngine::applyCorrection($forecast, $station['scores']);
+    if ($corrected) {
+      $forecast = meteovilleEngine::applyCorrection($forecast, $station['scores']);
+      $ens = meteovilleEngine::correctEnsemble($ens, $station['scores'], $city['models']['ensemble']);
+    }
 
     $nowKey = meteovilleEngine::localHourKey($forecast);
     foreach (meteovilleEngine::summary($forecast, $nowKey) as $logicalId => $value) {
@@ -295,12 +305,15 @@ class meteoville extends eqLogic {
       $this->checkAndUpdateCmd('station_time', meteovilleEngine::hhmm(meteovilleEngine::utcToLocal($station['last']['time'], $forecast['utcOffset'])));
     }
 
-    $opts = array('name' => $city['name'], 'station' => $station, 'corrected' => $corrected, 'emoji' => (bool) $this->getConfiguration('emoji', 1));
+    $tomorrow = meteovilleEngine::nextDay(substr($nowKey, 0, 10));
+    $rel = isset($ens[$tomorrow]) ? meteovilleEngine::reliability($ens[$tomorrow]) : null;
+    $this->checkAndUpdateCmd('tomorrow_reliability', $rel ? $rel[0] : '');
+    $opts = array('name' => $city['name'], 'station' => $station, 'corrected' => $corrected, 'ensemble' => $ens, 'emoji' => (bool) $this->getConfiguration('emoji', 1));
     $this->checkAndUpdateCmd('bulletin', meteovilleEngine::bulletin($forecast, $nowKey, $opts + array('mode' => 'auto')));
     $this->checkAndUpdateCmd('bulletin_today', meteovilleEngine::bulletin($forecast, $nowKey, $opts + array('mode' => 'today')));
     $this->checkAndUpdateCmd('bulletin_tomorrow', meteovilleEngine::bulletin($forecast, $nowKey, $opts + array('mode' => 'tomorrow')));
     $this->checkAndUpdateCmd('updated', date('d/m/Y H:i'));
-    $widget = meteovilleEngine::widgetData($forecast, $nowKey, 5);
+    $widget = meteovilleEngine::widgetData($forecast, $nowKey, 5, $ens, 15);
     $widget['city'] = $city['name'];
     $widget['model'] = meteovilleEngine::modelName($model);
     $widget['correction'] = $corrected ? round(-meteovilleEngine::correctionFor($station['scores'], $model), 1) : null;
@@ -426,9 +439,29 @@ class meteoville extends eqLogic {
       $full .= '<div class="jd-fc-day">' . self::e($d['label']) . '</div><div class="jd-fc-emoji">' . meteovilleEngine::codeEmoji($d['code']) . '</div>';
       $full .= '<div class="jd-fc-temps"><span class="jd-fc-high">' . self::t($d['tmax']) . '</span><span class="jd-fc-low">' . self::t($d['tmin']) . '</span></div>';
       $rain = $d['rain'] >= 0.1 ? '💧 ' . $mm($d['rain']) : ($d['prob'] !== null && $d['prob'] >= 30 ? '💧 ' . $d['prob'] . ' %' : '');
-      $full .= '<div class="jd-fc-rain">' . $rain . '</div></div>';
+      $full .= '<div class="jd-fc-rain">' . $rain . '</div>';
+      if ($d['rel']) $full .= '<div class="mv-rel mv-rel-' . $d['relClass'] . '" title="Écart des 51 membres ECMWF sur le max : ' . self::t($d['maxLo']) . ' à ' . self::t($d['maxHi']) . '">' . self::e($d['rel']) . '</div>';
+      $full .= '</div>';
     }
     $full .= '</div>';
+
+    $long = isset($w['long']) ? $w['long'] : array();
+    if (count($long) > count($w['days'])) {
+      $full .= '<div class="jd-meteo-section"><span class="jd-meteo-section-lbl">Tendance ' . count($long) . ' jours · fiabilité</span><div class="jd-meteo-section-line"></div></div><div class="jd-hourly-strip mv-long">';
+      foreach ($long as $k => $d) {
+        $range = $d['maxLo'] !== null ? self::t($d['maxLo']) . '–' . self::t($d['maxHi']) : '';
+        $full .= '<div class="jd-hourly-card' . ($k === 0 ? ' now' : '') . '" title="' . self::e(meteovilleEngine::codeLabel($d['code'])) . ($range ? ' · max entre ' . $range . ' (80 % des membres)' : '') . '">';
+        $full .= '<div class="jd-hh-time">' . self::e($k === 0 ? 'Auj.' : $d['label']) . '</div>';
+        $full .= '<div class="jd-hh-icon">' . meteovilleEngine::codeEmoji($d['code']) . '</div>';
+        $full .= '<div class="jd-hh-temp">' . self::t($d['tmax']) . ' <span class="mv-low">' . self::t($d['tmin']) . '</span></div>';
+        if ($range) $full .= '<div class="jd-hh-wind">' . $range . '</div>';
+        $rain = $d['rain'] >= 0.1 ? '💧 ' . meteovilleEngine::fmtNum($d['rain']) . 'mm' : ($d['prob'] !== null && $d['prob'] >= 30 ? '💧 ' . $d['prob'] . '%' : '');
+        if ($rain) $full .= '<div class="jd-hh-precip">' . $rain . '</div>';
+        if ($d['rel']) $full .= '<div class="mv-rel mv-rel-' . $d['relClass'] . '">' . self::e($d['rel']) . '</div>';
+        $full .= '</div>';
+      }
+      $full .= '</div>';
+    }
 
     $foot = array(self::e($w['model']));
     if ($w['correction'] !== null) $foot[] = 'corrigé de ' . ($w['correction'] >= 0 ? '+' : '−') . meteovilleEngine::fmtNum(abs($w['correction'])) . ' °C (' . self::e($w['station']) . ')';

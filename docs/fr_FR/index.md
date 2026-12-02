@@ -39,7 +39,9 @@ une valeur en temps réel. En Islande elles sont horaires.
 ## Widget
 
 L'équipement s'affiche en carte météo : conditions actuelles, min/max et pluie du jour, 24 prochaines
-heures, 5 jours. Sur un design, un widget de 150 px de haut ou moins devient une bande compacte
+heures, 5 jours et tendance à 15 jours. Chaque jour porte un indice de fiabilité (Bonne, Moyenne,
+Faible) calculé comme sur le site : écart entre le 10e et le 90e percentile du maximum prévu par les
+51 membres de l'ensemble ECMWF (moins de 3 °C : bonne, moins de 6 °C : moyenne, au-delà : faible). Sur un design, un widget de 150 px de haut ou moins devient une bande compacte
 (température, vent, min/max, pluie, alerte pluie du lendemain). Le widget reprend les classes
 `jd-meteo-*` du design personnalisé (custom.css) : sur un design, il prend donc le même style que
 l'ancienne carte MeteoFull. Décochez *Widget météo* pour revenir à l'affichage standard des commandes.
@@ -55,6 +57,7 @@ l'ancienne carte MeteoFull. Décochez *Widget météo* pour revenir à l'afficha
 | Pluie (heure), Probabilité de pluie | numérique | mm, % |
 | Min / Max / Pluie / Probabilité pluie / Vent max / Rafales max / Conditions aujourd'hui | | Journée en cours |
 | Les mêmes pour demain | | |
+| Fiabilité demain | texte | Bonne, Moyenne ou Faible (ensemble ECMWF) |
 | Lever / Coucher du soleil, Indice UV max | | Aujourd'hui |
 | Station, Température mesurée, Heure de la mesure | | Dernière mesure de la station |
 | Correction appliquée | numérique, °C | Décalage appliqué au modèle principal (0 si pas de correction) |

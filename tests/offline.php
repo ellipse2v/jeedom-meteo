@@ -98,6 +98,21 @@ $http = function ($url) use ($now, $days, &$calls) {
   $st = stationFixtures($now, $url);
   if ($st !== null) return $st;
   if (strpos($url, 'api.open-meteo.com/v1/forecast') !== false) return forecastFixture($days);
+  if (strpos($url, 'ensemble-api.open-meteo.com') !== false) {
+    // 51 members; the spread of the daily max grows with the lead time: 1, 4 and 8 °C
+    $h = array('time' => array());
+    foreach ($days as $d) for ($k = 0; $k < 24; $k++) $h['time'][] = sprintf('%sT%02d:00', $d, $k);
+    for ($m = 0; $m < 51; $m++) {
+      $key = $m === 0 ? 'temperature_2m' : sprintf('temperature_2m_member%02d', $m);
+      foreach ($h['time'] as $i => $t) {
+        $day = intdiv($i, 24);
+        $spread = array(1, 4, 8)[$day];
+        $h[$key][] = substr($t, 11, 2) === '14' ? 5 + ($m / 50 - 0.5) * $spread * 1.25 : 0;
+        $h[str_replace('temperature_2m', 'precipitation', $key)][] = $m < 20 && $day === 0 ? 0.1 : 0;
+      }
+    }
+    return array('hourly' => $h);
+  }
   throw new Exception('unexpected URL ' . $url);
 };
 
@@ -150,6 +165,14 @@ $late = meteovilleEngine::bulletin($fc, '2026-12-02T17:00', $opts + array('mode'
 check('today bulletin keeps the morning at 17h', strpos($late, 'Matin') !== false && strpos($late, 'Midi') !== false);
 $late = meteovilleEngine::bulletin($fc, '2026-12-02T17:00', $opts + array('mode' => 'auto'));
 check('auto bulletin at 17h: afternoon from 17h, no morning', strpos($late, 'Matin : ') === false || strpos($late, 'Demain') < strpos($late, 'Matin'));
+$ens = $engine->fetchEnsemble($city, 3);
+check('ensemble: 3 days, 51 members', count($ens) === 3 && $ens['2026-12-02']['members'] === 51);
+$rels = array_map(function ($e) { $r = meteovilleEngine::reliability($e); return $r[0]; }, array_values($ens));
+check('reliability good / mid / low with the spread', $rels === array('Bonne', 'Moyenne', 'Faible'));
+$wd = meteovilleEngine::widgetData($fc, $nowKey, 5, $ens, 15);
+check('widget days carry reliability', $wd['days'][1]['rel'] === 'Moyenne' && $wd['days'][1]['relClass'] === 'mid' && count($wd['long']) === 3);
+$tb = meteovilleEngine::bulletin($fc, $nowKey, $opts + array('mode' => 'tomorrow', 'ensemble' => $ens));
+check('tomorrow bulletin shows reliability', strpos($tb, 'fiabilité moyenne') !== false);
 check('evening bulletin skips today', strpos($evening, "Aujourd'hui") === false && strpos($evening, 'Demain') !== false);
 
 echo $fails ? "\n$fails test(s) en échec\n" : "\nTous les tests passent\n";

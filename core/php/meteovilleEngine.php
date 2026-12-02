@@ -15,6 +15,7 @@
 
 class meteovilleEngine {
   const FORECAST_URL = 'https://api.open-meteo.com/v1/forecast';
+  const ENSEMBLE_URL = 'https://ensemble-api.open-meteo.com/v1/ensemble';
   const MF_DATASET = '6569b4473bedf2e7abad3b72'; // "Données climatologiques de base - horaires"
   const DATAGOUV_RESOURCES = 'https://www.data.gouv.fr/api/2/datasets/6569b4473bedf2e7abad3b72/resources/';
   const TABULAR = 'https://tabular-api.data.gouv.fr/api/resources';
@@ -52,7 +53,7 @@ class meteovilleEngine {
     'gfs_seamless' => 'NOAA GFS',
   );
 
-  const DEFAULT_MODELS = array('shortRange' => 'meteofrance_seamless', 'fallback' => 'best_match');
+  const DEFAULT_MODELS = array('shortRange' => 'meteofrance_seamless', 'fallback' => 'best_match', 'ensemble' => 'ecmwf_ifs025');
 
   const PROVIDERS = array(
     'meteofrance' => 'Météo-France',
@@ -225,6 +226,85 @@ class meteovilleEngine {
       'hourly' => self::mergeModels($raw['hourly'], self::HOURLY, $models, 'temperature_2m'),
       'daily' => self::mergeModels($raw['daily'], self::DAILY, $models, 'temperature_2m_max'),
     );
+  }
+
+  private static function quantile($sorted, $q) {
+    $n = count($sorted);
+    if (!$n) return null;
+    $pos = ($n - 1) * $q;
+    $lo = (int) floor($pos);
+    $hi = (int) ceil($pos);
+    return $sorted[$lo] + ($sorted[$hi] - $sorted[$lo]) * ($pos - $lo);
+  }
+
+  /**
+   * Daily statistics over the ensemble members (same as the site): percentiles of Tmin / Tmax /
+   * rain and the share of members with at least 1 mm. Keyed by local date.
+   */
+  public function fetchEnsemble($city, $days = 15) {
+    $url = self::ENSEMBLE_URL . '?' . self::query(array(
+      'latitude' => $city['lat'], 'longitude' => $city['lon'],
+      'elevation' => isset($city['elevation']) ? $city['elevation'] : null,
+      'hourly' => array('temperature_2m', 'precipitation'), 'models' => $city['models']['ensemble'],
+      'timezone' => 'auto', 'forecast_days' => $days,
+    ));
+    $raw = $this->get($url);
+    $h = $raw['hourly'];
+    $tempKeys = array_values(array_filter(array_keys($h), function ($k) { return strpos($k, 'temperature_2m') === 0; }));
+    $byDay = array();
+    foreach ($h['time'] as $i => $t) $byDay[substr($t, 0, 10)][] = $i;
+    $out = array();
+    foreach ($byDay as $date => $idx) {
+      if (count($idx) !== 24) continue;
+      $tmax = $tmin = $rain = array();
+      foreach ($tempKeys as $tk) {
+        $temps = array();
+        foreach ($idx as $i) if (isset($h[$tk][$i])) $temps[] = $h[$tk][$i];
+        if (count($temps) < 20) continue;
+        $tmax[] = max($temps);
+        $tmin[] = min($temps);
+        $pk = str_replace('temperature_2m', 'precipitation', $tk);
+        if (isset($h[$pk])) {
+          $sum = 0;
+          foreach ($idx as $i) $sum += isset($h[$pk][$i]) ? $h[$pk][$i] : 0;
+          $rain[] = $sum;
+        }
+      }
+      if (!$tmax) continue;
+      sort($tmax);
+      sort($tmin);
+      sort($rain);
+      $wet = count(array_filter($rain, function ($r) { return $r >= 1; }));
+      $out[$date] = array(
+        'members' => count($tmax),
+        'tmax' => array('p10' => self::quantile($tmax, 0.1), 'p50' => self::quantile($tmax, 0.5), 'p90' => self::quantile($tmax, 0.9)),
+        'tmin' => array('p10' => self::quantile($tmin, 0.1), 'p50' => self::quantile($tmin, 0.5), 'p90' => self::quantile($tmin, 0.9)),
+        'rain' => array('p50' => self::quantile($rain, 0.5), 'p90' => self::quantile($rain, 0.9)),
+        'rainProb' => $rain ? (int) round(100 * $wet / count($rain)) : null,
+      );
+    }
+    return $out;
+  }
+
+  /** Shift the ensemble temperatures by the correction of the ensemble model. */
+  public static function correctEnsemble($ens, $scores, $model) {
+    $c = self::correctionFor($scores, $model);
+    if (!$ens || !$c) return $ens;
+    foreach ($ens as $date => $e) {
+      foreach (array('tmax', 'tmin') as $k) {
+        foreach ($e[$k] as $q => $v) $ens[$date][$k][$q] = $v - $c;
+      }
+    }
+    return $ens;
+  }
+
+  /** Reliability from the spread of the ensemble's daily maximum (10th to 90th percentile), as on the site. */
+  public static function reliability($e) {
+    if (!$e) return null;
+    $spread = $e['tmax']['p90'] - $e['tmax']['p10'];
+    if ($spread < 3) return array('Bonne', 'good', $spread);
+    if ($spread < 6) return array('Moyenne', 'mid', $spread);
+    return array('Faible', 'low', $spread);
   }
 
   // ---------- stations ----------
@@ -577,7 +657,7 @@ class meteovilleEngine {
   const DAYS_SHORT = array('Dim', 'Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam');
 
   /** Compact data for the widget: next 24 hours from now and up to $nDays days from today. */
-  public static function widgetData($forecast, $nowKey, $nDays = 5) {
+  public static function widgetData($forecast, $nowKey, $nDays = 5, $ens = null, $nLong = 15) {
     $h = $forecast['hourly'];
     $start = self::hourIndex($forecast, $nowKey);
     if ($start === null) $start = 0;
@@ -592,19 +672,24 @@ class meteovilleEngine {
     }
     $days = array();
     $date = substr($nowKey, 0, 10);
-    for ($k = 0; $k < $nDays; $k++) {
+    for ($k = 0; $k < max($nDays, $nLong); $k++) {
       $d = self::dayStats($forecast, $date);
       if ($d && $d['tmax'] !== null) {
         $t = gmmktime(12, 0, 0, (int) substr($date, 5, 2), (int) substr($date, 8, 2), (int) substr($date, 0, 4));
+        $e = isset($ens[$date]) ? $ens[$date] : null;
+        $rel = self::reliability($e);
         $days[] = array(
           'date' => $date, 'label' => $k === 0 ? "Aujourd'hui" : ($k === 1 ? 'Demain' : self::DAYS_SHORT[(int) gmdate('w', $t)] . ' ' . (int) gmdate('j', $t)),
-          'code' => $d['code'], 'tmin' => round($d['tmin'], 1), 'tmax' => round($d['tmax'], 1), 'rain' => $d['rain'], 'prob' => $d['prob'],
+          'code' => $d['code'], 'tmin' => round($d['tmin'], 1), 'tmax' => round($d['tmax'], 1), 'rain' => $d['rain'],
+          'prob' => $d['prob'] !== null ? $d['prob'] : ($e ? $e['rainProb'] : null),
           'wind' => $d['wind'] === null ? null : (int) round($d['wind']), 'gust' => $d['gust'] === null ? null : (int) round($d['gust']),
+          'rel' => $rel ? $rel[0] : null, 'relClass' => $rel ? $rel[1] : null,
+          'maxLo' => $e ? round($e['tmax']['p10'], 1) : null, 'maxHi' => $e ? round($e['tmax']['p90'], 1) : null,
         );
       }
       $date = self::nextDay($date);
     }
-    return array('hours' => $hours, 'days' => $days);
+    return array('hours' => $hours, 'days' => array_slice($days, 0, $nDays), 'long' => array_slice($days, 0, $nLong));
   }
 
   /** Values of the info commands. */
@@ -778,7 +863,10 @@ class meteovilleEngine {
       $d = self::dayStats($forecast, $date);
       if (!$d) continue;
       $lines[] = '';
-      $lines[] = self::dayLine($label, $d, $emoji);
+      $line = self::dayLine($label, $d, $emoji);
+      $rel = isset($opts['ensemble'][$date]) ? self::reliability($opts['ensemble'][$date]) : null;
+      if ($rel && $date !== $today) $line .= ', fiabilité ' . mb_strtolower($rel[0], 'UTF-8');
+      $lines[] = $line;
       foreach (self::PERIODS as $per) {
         if ($per[2] < $fromHour) continue; // period already over
         $p = self::periodStats($forecast, $date, max($per[1], $fromHour), $per[2]);
