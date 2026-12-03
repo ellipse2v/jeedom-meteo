@@ -159,6 +159,43 @@ $evening = meteovilleEngine::bulletin($fc, '2026-12-02T20:00', array_merge($opts
 echo "\n----- bulletin auto, 20h, sans emoji -----\n$evening\n\n";
 check('old measurement left out', strpos(meteovilleEngine::bulletin($fc, '2026-12-02T16:00', $opts), 'Mesuré à') === false);
 check('recent measurement shown', strpos(meteovilleEngine::bulletin($fc, '2026-12-02T06:00', $opts), 'Mesuré à Saint-Maur (ST-MAUR) : 5° à 4h') !== false);
+// Local sensor (Jeedom history): hourly means, 10 days of scores with time-of-day bands
+$pts = array(array(gmmktime(8, 5, 0, 12, 2, 2026), 4.0), array(gmmktime(8, 35, 0, 12, 2, 2026), 6.0), array(gmmktime(9, 10, 0, 12, 2, 2026), 'x'));
+$hm = meteovilleEngine::hourlyMeans($pts);
+check('sensor: hourly means in UTC', count($hm) === 1 && $hm[0]['time'] === '2026-12-02T08:00' && $hm[0]['t'] == 5.0);
+$sensorObs = array();
+for ($k = 240; $k >= 1; $k--) $sensorObs[] = array('time' => gmdate('Y-m-d\TH:00', $now - 3600 * $k), 't' => 5.0, 'rain' => null);
+$sensorHttp = function ($url) use ($now, &$sensorUrl) {
+  $sensorUrl = $url;
+  preg_match('/past_days=(\d+)/', $url, $m);
+  $start = gmmktime(0, 0, 0, (int) gmdate('n', $now), (int) gmdate('j', $now) - (int) $m[1], (int) gmdate('Y', $now));
+  $time = $mf = array();
+  for ($k = 0; $k < ((int) $m[1] + 1) * 24; $k++) {
+    $t = $start + 3600 * $k;
+    $time[] = gmdate('Y-m-d\TH:00', $t);
+    $localHour = ((int) gmdate('G', $t) + 1) % 24;
+    $mf[] = $localHour < 6 ? 3.0 : 6.0; // 2 °C too cold at night, 1 °C too warm the rest of the day
+  }
+  return array('hourly' => array('time' => $time, 'temperature_2m' => $mf));
+};
+$se = new meteovilleEngine($sensorHttp);
+$sens = $se->sensorStation($city, $sensorObs, 'Aqara jardin', array('meteofrance_seamless'), 3600, $now);
+check('sensor: models asked at the city over the history', strpos($sensorUrl, 'past_days=11') !== false && strpos($sensorUrl, 'latitude=' . $city['lat']) !== false);
+check('sensor: station named after the equipment', $sens['station']['name'] === 'Aqara jardin' && $sens['station']['provider'] === 'jeedom' && $sens['days'] === 10);
+check('sensor: night band -2, afternoon +1', abs($sens['long']['meteofrance_seamless']['bands'][0]['bias'] + 2) < 1e-9 && abs($sens['long']['meteofrance_seamless']['bands'][2]['bias'] - 1) < 1e-9);
+check('correction at 3h removes -2, at 15h +1', abs(meteovilleEngine::correctionAt($sens['scores'], $sens['long'], 'meteofrance_seamless', 3) + 2) < 1e-9
+  && abs(meteovilleEngine::correctionAt($sens['scores'], $sens['long'], 'meteofrance_seamless', 15) - 1) < 1e-9);
+check('without history the correction is flat', abs(meteovilleEngine::correctionAt($sens['scores'], null, 'meteofrance_seamless', 3) - 0.25) < 1e-9);
+$fs = meteovilleEngine::applyCorrection($f, $sens['scores'], $sens['long']);
+check('applyCorrection by hour: 3h +2, 15h -1, max -1, min +2', abs($fs['hourly']['temperature_2m'][3] - $f['hourly']['temperature_2m'][3] - 2) < 1e-9
+  && abs($fs['hourly']['temperature_2m'][15] - $f['hourly']['temperature_2m'][15] + 1) < 1e-9
+  && abs($fs['daily']['temperature_2m_max'][0] - $f['daily']['temperature_2m_max'][0] + 1) < 1e-9
+  && abs($fs['daily']['temperature_2m_min'][0] - $f['daily']['temperature_2m_min'][0] - 2) < 1e-9);
+check('sensor: needs 12 hours', $se->sensorStation($city, array_slice($sensorObs, 0, 11), 'x', array('meteofrance_seamless'), 3600, $now) === null);
+$sens['last'] = array('time' => gmdate('Y-m-d\TH:00', $now), 't' => 6.3);
+$bs = meteovilleEngine::bulletin($fc, $nowKey, array_merge($opts, array('sensor' => $sens, 'reference' => $sens, 'mode' => 'auto')));
+check('bulletin: sensor measurement and reference', strpos($bs, 'Mesuré par Aqara jardin : 6,3° à 10h') !== false && strpos($bs, '(capteur Aqara jardin)') !== false);
+
 // Alerts: vigilance map (UTC times) and gusts above a threshold
 $item = function ($ph, $color, $spans) {
   $t = array();

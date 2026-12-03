@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4 (2026-12-03)
+
+- Capteur local (température d'un capteur Jeedom, par exemple Aqara) en plus de la station : correction en temps réel sur 30 jours d'historique, selon l'heure de la journée ; mesure citée dans le bulletin ; commande « Référence de la correction ».
+
 ## 1.3 (2026-12-03)
 
 - Alertes : vigilance Météo-France du département (clé API gratuite) et rafales prévues au-dessus d'un seuil, envoyées une fois par épisode vers Telegram ; commandes « Vigilance Météo-France », « Vigilance (texte) » et « Alertes ».

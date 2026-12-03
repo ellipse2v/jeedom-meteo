@@ -23,6 +23,8 @@ require_once __DIR__ . '/../php/meteovilleEngine.php';
  * optional bulletin sent to message commands (Telegram…) on a cron schedule. */
 class meteoville extends eqLogic {
   const STATION_TTL = 10800;      // station scores: 3 h
+  const SENSOR_TTL = 3600;        // scores against the local sensor: 1 h
+  const SENSOR_DAYS = 30;         // history of the local sensor used for the scores
   const NEAREST_TTL = 604800;     // nearest stations and data.gouv.fr resource ids: 7 days
   const FRESH_SECONDS = 600;      // a forecast younger than this is reused before sending
   const VIGILANCE_TTL = 1500;     // vigilance map shared by every equipment: 25 min
@@ -66,6 +68,7 @@ class meteoville extends eqLogic {
     'station_temp' => array('Température mesurée', 'info', 'numeric', '°C', 0, ''),
     'station_time' => array('Heure de la mesure', 'info', 'string', '', 0, ''),
     'correction' => array('Correction appliquée', 'info', 'numeric', '°C', 0, ''),
+    'correction_source' => array('Référence de la correction', 'info', 'string', '', 0, ''),
     'model' => array('Modèle', 'info', 'string', '', 0, ''),
     'vigilance' => array('Vigilance Météo-France', 'info', 'numeric', '', 0, ''),
     'vigilance_text' => array('Vigilance (texte)', 'info', 'string', '', 0, ''),
@@ -190,6 +193,7 @@ class meteoville extends eqLogic {
     }
     // settings changed: forget the station scores and fetch now (errors are only logged)
     cache::delete('meteoville::station::' . $this->getId());
+    cache::delete('meteoville::sensor::' . $this->getId());
     if ($this->getIsEnable() && $this->isConfigured()) {
       try {
         $this->refreshWeather();
@@ -201,6 +205,7 @@ class meteoville extends eqLogic {
 
   public function preRemove() {
     cache::delete('meteoville::station::' . $this->getId());
+    cache::delete('meteoville::sensor::' . $this->getId());
   }
 
   public function isConfigured() {
@@ -278,6 +283,59 @@ class meteoville extends eqLogic {
     return $data;
   }
 
+  /**
+   * Scores of the models against the local sensor chosen in the equipment (a Jeedom info command with
+   * history, for example an Aqara temperature), cached 1 hour; its current value is read live.
+   */
+  private function sensorData($engine, $city, $offsetSec) {
+    $target = trim($this->getConfiguration('local_temp_cmd', ''));
+    if ($target === '') return null;
+    $cmd = cmd::byId(str_replace('#', '', cmd::humanReadableToCmd($target)));
+    if (!is_object($cmd) || $cmd->getType() !== 'info') {
+      log::add(__CLASS__, 'warning', $this->getHumanName() . ' : capteur local introuvable : ' . $target);
+      return null;
+    }
+    if (!$cmd->getIsHistorized()) {
+      // the scores need its history
+      $cmd->setIsHistorized(1);
+      $cmd->save();
+      log::add(__CLASS__, 'info', $this->getHumanName() . ' : historique activé sur ' . $cmd->getHumanName());
+    }
+    $key = 'meteoville::sensor::' . $this->getId();
+    $cached = cache::byKey($key)->getValue(null);
+    if (is_array($cached) && isset($cached['at'], $cached['cmd']) && $cached['cmd'] == $cmd->getId() && time() - $cached['at'] < self::SENSOR_TTL) {
+      $data = $cached['data'];
+    } else {
+      $data = null;
+      try {
+        $points = array();
+        foreach ($cmd->getHistory(date('Y-m-d H:i:s', time() - self::SENSOR_DAYS * 86400), date('Y-m-d H:i:s')) as $h) {
+          $points[] = array(strtotime($h->getDatetime()), $h->getValue());
+        }
+        $obs = meteovilleEngine::hourlyMeans($points);
+        $ids = array_values(array_unique(array($city['models']['shortRange'], $city['models']['fallback'], $city['models']['ensemble'])));
+        $eq = $cmd->getEqLogic();
+        $data = $engine->sensorStation($city, $obs, is_object($eq) ? $eq->getName() : $cmd->getName(), $ids, $offsetSec);
+        if ($data === null) {
+          log::add(__CLASS__, 'info', $this->getHumanName() . ' : capteur local : ' . count($obs) . ' h d\'historique, il en faut 12');
+        } else {
+          $sc = array();
+          foreach ($data['scores'] as $m => $v) $sc[] = $m . ' biais ' . round($v['bias'], 2) . ' °C sur ' . $v['n'] . ' h';
+          log::add(__CLASS__, 'debug', $this->getHumanName() . ' : capteur ' . $cmd->getHumanName() . ' (' . $data['days'] . ' j) ' . implode(', ', $sc));
+        }
+      } catch (Exception $e) {
+        log::add(__CLASS__, 'warning', $this->getHumanName() . ' : capteur local : ' . $e->getMessage());
+      }
+      cache::set($key, array('at' => time(), 'cmd' => $cmd->getId(), 'data' => $data), self::SENSOR_TTL);
+    }
+    if ($data !== null) {
+      $value = $cmd->execCmd();
+      $at = strtotime($cmd->getValueDate() ?: $cmd->getCollectDate());
+      if (is_numeric($value) && $at) $data['last'] = array('time' => gmdate('Y-m-d\TH:00', $at), 't' => (float) $value, 'rain' => null);
+    }
+    return $data;
+  }
+
   /** Fetch the forecast, update every info command. Returns [forecast, station, nowKey]. */
   public function refreshWeather() {
     if (!$this->isConfigured()) throw new Exception(__('Ville non configurée', __FILE__));
@@ -295,10 +353,13 @@ class meteoville extends eqLogic {
     // the station is shown even when the correction is off
     $correct = (bool) $this->getConfiguration('correction', 1);
     $station = $this->stationData($engine, $city);
-    $corrected = $correct && $station && $station['scores'];
+    // the local sensor, when it has enough history, is the reference: it is at the city itself
+    $sensor = $this->sensorData($engine, $city, $forecast['utcOffset']);
+    $ref = $sensor && $sensor['scores'] ? $sensor : ($station && $station['scores'] ? $station : null);
+    $corrected = $correct && $ref !== null;
     if ($corrected) {
-      $forecast = meteovilleEngine::applyCorrection($forecast, $station['scores']);
-      $ens = meteovilleEngine::correctEnsemble($ens, $station['scores'], $city['models']['ensemble']);
+      $forecast = meteovilleEngine::applyCorrection($forecast, $ref['scores'], isset($ref['long']) ? $ref['long'] : null);
+      $ens = meteovilleEngine::correctEnsemble($ens, $ref['scores'], $city['models']['ensemble']);
     }
 
     $nowKey = meteovilleEngine::localHourKey($forecast);
@@ -308,7 +369,10 @@ class meteoville extends eqLogic {
     }
     $model = $city['models']['shortRange'];
     $this->checkAndUpdateCmd('model', meteovilleEngine::modelName($model));
-    $this->checkAndUpdateCmd('correction', $corrected ? round(-meteovilleEngine::correctionFor($station['scores'], $model), 1) : 0);
+    $hourNow = (int) substr($nowKey, 11, 2);
+    $correction = $corrected ? round(-meteovilleEngine::correctionAt($ref['scores'], isset($ref['long']) ? $ref['long'] : null, $model, $hourNow), 1) : null;
+    $this->checkAndUpdateCmd('correction', $correction !== null ? $correction : 0);
+    $this->checkAndUpdateCmd('correction_source', $corrected ? ($ref === $sensor ? 'capteur ' : 'station ') . $ref['station']['name'] : '');
     if ($station) {
       $this->checkAndUpdateCmd('station_name', $station['station']['name']);
       $this->checkAndUpdateCmd('station_temp', $station['last']['t']);
@@ -318,7 +382,7 @@ class meteoville extends eqLogic {
     $tomorrow = meteovilleEngine::nextDay(substr($nowKey, 0, 10));
     $rel = isset($ens[$tomorrow]) ? meteovilleEngine::reliability($ens[$tomorrow]) : null;
     $this->checkAndUpdateCmd('tomorrow_reliability', $rel ? $rel[0] : '');
-    $opts = array('name' => $city['name'], 'station' => $station, 'corrected' => $corrected, 'ensemble' => $ens, 'emoji' => (bool) $this->getConfiguration('emoji', 1));
+    $opts = array('name' => $city['name'], 'station' => $station, 'sensor' => $sensor, 'reference' => $ref, 'corrected' => $corrected, 'ensemble' => $ens, 'emoji' => (bool) $this->getConfiguration('emoji', 1));
     $this->checkAndUpdateCmd('bulletin', meteovilleEngine::bulletin($forecast, $nowKey, $opts + array('mode' => 'auto')));
     $this->checkAndUpdateCmd('bulletin_today', meteovilleEngine::bulletin($forecast, $nowKey, $opts + array('mode' => 'today')));
     $this->checkAndUpdateCmd('bulletin_tomorrow', meteovilleEngine::bulletin($forecast, $nowKey, $opts + array('mode' => 'tomorrow')));
@@ -331,8 +395,8 @@ class meteoville extends eqLogic {
     $widget = meteovilleEngine::widgetData($forecast, $nowKey, 5, $ens, 15);
     $widget['city'] = $city['name'];
     $widget['model'] = meteovilleEngine::modelName($model);
-    $widget['correction'] = $corrected ? round(-meteovilleEngine::correctionFor($station['scores'], $model), 1) : null;
-    $widget['station'] = $station ? $station['station']['name'] : null;
+    $widget['correction'] = $correction;
+    $widget['station'] = $corrected ? $ref['station']['name'] : ($station ? $station['station']['name'] : null);
     $widget['updated'] = date('H:i');
     $this->setCache('widget', $widget);
     $this->setCache('lastRefresh', time());

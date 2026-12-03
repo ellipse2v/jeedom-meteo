@@ -71,6 +71,12 @@ $('#bt_meteovilleSelectSendCmd').on('click', function () {
   })
 })
 
+$('#bt_meteovilleSelectSensor').on('click', function () {
+  jeedom.cmd.getSelectModal({ cmd: { type: 'info', subType: 'numeric' } }, function (result) {
+    $('.eqLogicAttr[data-l1key=configuration][data-l2key=local_temp_cmd]').val(result.human)
+  })
+})
+
 function meteovilleAjax(action, success) {
   var id = $('.eqLogicAttr[data-l1key=id]').value()
   if (!id) {

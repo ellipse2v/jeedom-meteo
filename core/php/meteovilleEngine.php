@@ -492,8 +492,16 @@ class meteovilleEngine {
     return array('time' => $raw['hourly']['time'], 'series' => $series);
   }
 
-  /** Mean error (bias) and mean absolute error of each model; at least 12 matching hours. */
-  public static function scoreModels($obs, $atStation, $nowUtc) {
+  // Local time of day bands used to refine the correction with a long history (same as the site)
+  const BANDS = array('nuit', 'matin', 'après-midi', 'soir');
+  const LONG_MIN_HOURS = 168;  // 7 days of measurements before using the time-of-day correction
+  const BAND_MIN_HOURS = 30;
+
+  /**
+   * Mean error (bias) and mean absolute error of each model; at least 12 matching hours.
+   * With $offsetSec (UTC offset of the city), the bias is also given per band of 6 local hours.
+   */
+  public static function scoreModels($obs, $atStation, $nowUtc, $offsetSec = null) {
     $measured = array();
     foreach ($obs as $o) {
       if ($o['t'] !== null && strcmp($o['time'], $nowUtc) <= 0) $measured[$o['time']] = $o['t'];
@@ -501,9 +509,16 @@ class meteovilleEngine {
     $scores = array();
     foreach ($atStation['series'] as $m => $values) {
       $errors = array();
+      $bands = array(array(0, 0), array(0, 0), array(0, 0), array(0, 0));
       foreach ($atStation['time'] as $i => $t) {
         if (!isset($measured[$t]) || !isset($values[$i])) continue;
-        $errors[] = $values[$i] - $measured[$t];
+        $e = $values[$i] - $measured[$t];
+        $errors[] = $e;
+        if ($offsetSec !== null) {
+          $b = intdiv(((((int) substr($t, 11, 2) + (int) round($offsetSec / 3600)) % 24) + 24) % 24, 6);
+          $bands[$b][0]++;
+          $bands[$b][1] += $e;
+        }
       }
       $n = count($errors);
       if ($n < 12) continue;
@@ -515,8 +530,69 @@ class meteovilleEngine {
         $absCorr += abs($e - $bias);
       }
       $scores[$m] = array('n' => $n, 'bias' => $bias, 'mae' => $abs / $n, 'maeCorrected' => $absCorr / $n);
+      if ($offsetSec !== null) {
+        $scores[$m]['bands'] = array_map(function ($b) {
+          return array('n' => $b[0], 'bias' => $b[0] ? $b[1] / $b[0] : null);
+        }, $bands);
+      }
     }
     return $scores;
+  }
+
+  /**
+   * Correction at a local hour: the recent bias sets the level; with a long history ($long, scores
+   * with bands), the model's usual error at that time of day compared with its mean is added.
+   */
+  public static function correctionAt($scores, $long, $model, $hour) {
+    $recent = isset($scores[$model]) ? $scores[$model] : null;
+    $l = isset($long[$model]) ? $long[$model] : null;
+    $c = $recent ? $recent['bias'] : ($l ? $l['bias'] : 0.0);
+    $band = $l && isset($l['bands'][intdiv($hour, 6)]) ? $l['bands'][intdiv($hour, 6)] : null;
+    if ($l && $l['n'] >= self::LONG_MIN_HOURS && $band && $band['n'] >= self::BAND_MIN_HOURS) $c += $band['bias'] - $l['bias'];
+    return max(-self::MAX_CORRECTION, min(self::MAX_CORRECTION, $c));
+  }
+
+  /** Hourly means ("YYYY-MM-DDTHH:00" UTC => mean) of [unix time, value] points, oldest first. */
+  public static function hourlyMeans($points) {
+    $sum = array();
+    foreach ($points as $p) {
+      if (!is_numeric($p[1])) continue;
+      $k = gmdate('Y-m-d\TH:00', (int) $p[0]);
+      if (!isset($sum[$k])) $sum[$k] = array(0, 0);
+      $sum[$k][0] += (float) $p[1];
+      $sum[$k][1]++;
+    }
+    ksort($sum);
+    $out = array();
+    foreach ($sum as $k => $v) $out[] = array('time' => $k, 't' => $v[0] / $v[1], 'rain' => null);
+    return $out;
+  }
+
+  /**
+   * Scores of the models against a sensor at the city itself (a Jeedom command with history):
+   * recent scores over the last 3 days and long scores, with time-of-day bands, over the whole history.
+   * $obs: hourly means (hourlyMeans). Returns null without 12 hours of measurements.
+   */
+  public function sensorStation($city, $obs, $name, $modelIds, $offsetSec, $nowTs = null) {
+    $nowTs = $nowTs === null ? time() : $nowTs;
+    if (count($obs) < 12) return null;
+    $days = (int) min(30, max(3, ceil(($nowTs - self::keyTs($obs[0]['time'])) / 86400)));
+    $station = array('provider' => 'jeedom', 'id' => 'capteur', 'name' => $name, 'lat' => $city['lat'], 'lon' => $city['lon']);
+    if (isset($city['elevation'])) $station['elevation'] = $city['elevation'];
+    $atStation = $this->fetchModelsAtStation($station, $modelIds, $days);
+    $nowUtc = gmdate('Y-m-d\TH:00', $nowTs);
+    $recentFrom = gmdate('Y-m-d\TH:00', $nowTs - 3 * 86400);
+    $recent = array_values(array_filter($obs, function ($o) use ($recentFrom) { return strcmp($o['time'], $recentFrom) >= 0; }));
+    $scores = self::scoreModels($recent, $atStation, $nowUtc);
+    $long = self::scoreModels($obs, $atStation, $nowUtc, $offsetSec);
+    return array(
+      'station' => $station, 'last' => end($obs), 'scores' => $scores ?: $long,
+      'long' => $long, 'days' => (int) round(count($obs) / 24),
+    );
+  }
+
+  private static function keyTs($k) {
+    return gmmktime((int) substr($k, 11, 2), 0, 0, (int) substr($k, 5, 2), (int) substr($k, 8, 2), (int) substr($k, 0, 4));
   }
 
   public static function correctionFor($scores, $model) {
@@ -548,22 +624,30 @@ class meteovilleEngine {
     return null;
   }
 
-  /** Subtract each model's bias from the temperatures it produced. */
-  public static function applyCorrection($forecast, $scores) {
+  /**
+   * Subtract each model's bias from the temperatures it produced. With $long (scores with bands),
+   * the correction depends on the local hour; daily maxima take the afternoon one, minima the night one.
+   */
+  public static function applyCorrection($forecast, $scores, $long = null) {
     if (!$scores) return $forecast;
     $fallback = end($forecast['models']);
-    $fix = function ($values, $source) use ($scores, $fallback) {
+    $fix = function ($values, $source, $hourOf) use ($scores, $long, $fallback) {
       foreach ($values as $i => $v) {
         if ($v === null) continue;
-        $values[$i] = $v - self::correctionFor($scores, isset($source[$i]) ? $source[$i] : $fallback);
+        $values[$i] = $v - self::correctionAt($scores, $long, isset($source[$i]) ? $source[$i] : $fallback, $hourOf($i));
       }
       return $values;
     };
+    $times = $forecast['hourly']['time'];
+    $hourOf = function ($i) use ($times) { return (int) substr($times[$i], 11, 2); };
     foreach (array('temperature_2m', 'apparent_temperature') as $v) {
-      $forecast['hourly'][$v] = $fix($forecast['hourly'][$v], $forecast['hourly']['source']);
+      $forecast['hourly'][$v] = $fix($forecast['hourly'][$v], $forecast['hourly']['source'], $hourOf);
     }
-    foreach (array('temperature_2m_max', 'temperature_2m_min', 'apparent_temperature_max', 'apparent_temperature_min') as $v) {
-      $forecast['daily'][$v] = $fix($forecast['daily'][$v], $forecast['daily']['source']);
+    foreach (array('temperature_2m_max', 'apparent_temperature_max') as $v) {
+      $forecast['daily'][$v] = $fix($forecast['daily'][$v], $forecast['daily']['source'], function () { return 15; });
+    }
+    foreach (array('temperature_2m_min', 'apparent_temperature_min') as $v) {
+      $forecast['daily'][$v] = $fix($forecast['daily'][$v], $forecast['daily']['source'], function () { return 5; });
     }
     $forecast['corrected'] = true;
     return $forecast;
@@ -997,11 +1081,12 @@ class meteovilleEngine {
         $lines[] = ($emoji ? self::codeEmoji($h['weather_code'][$i], (bool) $h['is_day'][$i]) . ' ' : '') . $now;
       }
       // Only a recent measurement is worth reading (Météo-France on data.gouv.fr is 6 to 30 h late)
-      if (!empty($opts['station']['last'])) {
-        $st = $opts['station'];
+      foreach (array('sensor', 'station') as $src) {
+        if (empty($opts[$src]['last'])) continue;
+        $st = $opts[$src];
         $local = self::utcToLocal($st['last']['time'], $forecast['utcOffset']);
         if (self::hoursBetween($local, $nowKey) <= self::MAX_MEASURE_AGE) {
-          $lines[] = ($emoji ? '🌡️ ' : '') . 'Mesuré à ' . $st['station']['name'] . ' : ' . self::fmtNum($st['last']['t']) . '° à ' . (int) substr($local, 11, 2) . 'h';
+          $lines[] = ($emoji ? '🌡️ ' : '') . 'Mesuré ' . ($src === 'sensor' ? 'par ' : 'à ') . $st['station']['name'] . ' : ' . self::fmtNum($st['last']['t']) . '° à ' . (int) substr($local, 11, 2) . 'h';
         }
       }
     }
@@ -1041,11 +1126,13 @@ class meteovilleEngine {
       return $d ? $d['model'] : null;
     }, $days)));
     $foot = 'Modèle : ' . implode(', ', array_map(array(__CLASS__, 'modelName'), $models ?: $forecast['models']));
-    if (!empty($opts['corrected']) && !empty($opts['station']['scores'])) {
-      $sc = $opts['station']['scores'];
+    $ref = isset($opts['reference']) ? $opts['reference'] : (isset($opts['station']) ? $opts['station'] : null);
+    if (!empty($opts['corrected']) && !empty($ref['scores'])) {
+      $sc = $ref['scores'];
       $m = $models ? reset($models) : $forecast['models'][0];
       if (isset($sc[$m])) {
-        $foot .= ', corrigé de ' . self::fmtSigned(-self::correctionFor($sc, $m)) . ' °C (station ' . $opts['station']['station']['name'] . ')';
+        $what = $ref['station']['provider'] === 'jeedom' ? 'capteur ' : 'station ';
+        $foot .= ', corrigé de ' . self::fmtSigned(-self::correctionFor($sc, $m)) . ' °C (' . $what . $ref['station']['name'] . ')';
       }
     }
     $lines[] = ($emoji ? 'ℹ️ ' : '') . $foot . '.';

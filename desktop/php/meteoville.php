@@ -175,7 +175,7 @@ $eqLogics = eqLogic::byType($plugin->getId());
               </div>
               <div class="form-group">
                 <label class="col-sm-4 control-label">{{Correction par la station}}
-                  <sup><i class="fas fa-question-circle tooltips" title="{{Retire des températures prévues l'erreur moyenne du modèle à la station de mesure sur les 3 derniers jours (au plus 5 °C).}}"></i></sup>
+                  <sup><i class="fas fa-question-circle tooltips" title="{{Retire des températures prévues l'erreur moyenne du modèle au capteur local ou à la station de mesure sur les 3 derniers jours (au plus 5 °C).}}"></i></sup>
                 </label>
                 <div class="col-sm-6">
                   <input type="checkbox" class="eqLogicAttr" data-l1key="configuration" data-l2key="correction" checked>
@@ -193,6 +193,19 @@ $eqLogics = eqLogic::byType($plugin->getId());
                 </div>
                 <div class="col-sm-3">
                   <input type="text" class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="station_id" placeholder="{{n° de station}}">
+                </div>
+              </div>
+              <div class="form-group">
+                <label class="col-sm-4 control-label">{{Capteur local (température)}}
+                  <sup><i class="fas fa-question-circle tooltips" title="{{Facultatif. Commande température d'un capteur extérieur de Jeedom (Aqara, Zigbee…), en plus de la station : avec au moins 12 h d'historique, la correction se fait avec lui (jusqu'à 30 jours, selon l'heure de la journée). Son historique est activé automatiquement. Placez-le dehors, à l'ombre.}}"></i></sup>
+                </label>
+                <div class="col-sm-6">
+                  <div class="input-group">
+                    <input type="text" class="eqLogicAttr form-control roundedLeft" data-l1key="configuration" data-l2key="local_temp_cmd" placeholder="#[Jardin][Aqara][Température]#">
+                    <span class="input-group-btn">
+                      <a class="btn btn-default roundedRight" id="bt_meteovilleSelectSensor" title="{{Choisir une commande}}"><i class="fas fa-list-alt"></i></a>
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>

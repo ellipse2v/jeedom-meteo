@@ -3,7 +3,7 @@
 Jeedom plugin (id `meteoville`) that brings the logic of the static weather site
 [ellipse2v/meteo](https://github.com/ellipse2v/meteo) into Jeedom: one equipment per city, Open-Meteo
 forecast (Météo-France AROME/ARPEGE by default, model selectable, `best_match` fills the gaps),
-temperature correction from a nearby weather station (Météo-France on data.gouv.fr, Veðurstofa
+temperature correction from a nearby weather station and, optionally, from a local Jeedom sensor (30-day history, by time of day) (Météo-France on data.gouv.fr, Veðurstofa
 Íslands), info commands and a French text bulletin that can be sent on a schedule to Telegram or any
 message command, and storm alerts (Météo-France vigilance of the département with a free API key,
 forecast gusts above a threshold) sent once per episode. The user documentation is in French: [docs/fr_FR/index.md](docs/fr_FR/index.md).

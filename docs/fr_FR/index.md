@@ -48,11 +48,28 @@ dépendance : seulement PHP avec curl, déjà présent dans Jeedom.
 | Modèle | Automatique (Météo-France en France, DMI en Islande, meilleur modèle ailleurs) ou un modèle précis. |
 | Correction par la station | Active par défaut. |
 | Station de mesure | Facultative. Vide : station de la liste des villes, sinon la plus proche à moins de 25 km (France : réseau Météo-France, Islande : Veðurstofa Íslands). Pour forcer une station, indiquez son fournisseur et son numéro (ex. Météo-France `94068001`). |
+| Capteur local (température) | Facultatif, en plus de la station. Commande température d'un capteur extérieur de votre Jeedom (Aqara WSDCGQ11LM, sonde Zigbee…), choisie avec l'icône liste. Voir ci-dessous. |
 
 Les prévisions sont mises à jour toutes les 30 minutes (et à chaque sauvegarde), l'erreur des modèles à
 la station toutes les 3 heures. En France les mesures publiées par Météo-France ont 6 à 30 heures de
 retard : c'est suffisant pour mesurer l'erreur des modèles, mais la « température mesurée » n'est pas
 une valeur en temps réel. En Islande elles sont horaires. Le bulletin ne cite la mesure que si elle a moins de 3 heures.
+
+### Capteur local
+
+Votre propre capteur extérieur est à l'endroit exact de la ville, et ses mesures sont en temps réel
+(celles de Météo-France ont 6 à 30 heures de retard). Quand il est configuré :
+
+- dès 12 heures d'historique, la correction se fait avec lui plutôt qu'avec la station. La station
+  Météo-France reste affichée et reprend la main si le capteur ne remonte plus ;
+- le plugin lit jusqu'à 30 jours d'historique. À partir de 7 jours, la correction dépend aussi de
+  l'heure : un modèle trop froid la nuit et trop chaud l'après-midi est corrigé différemment la nuit et
+  l'après-midi (le maximum du jour prend la correction de l'après-midi, le minimum celle de la nuit) ;
+- le bulletin cite sa dernière mesure (« Mesuré par Aqara jardin : 6,3° à 21h ») et la commande
+  *Référence de la correction* indique ce qui a servi (« capteur Aqara jardin » ou « station … »).
+
+L'historique de la commande est activé automatiquement. Placez le capteur dehors, à l'ombre et à
+l'abri de la pluie, loin d'un mur chauffé : au soleil, il fausserait la correction.
 
 ## Widget
 
@@ -91,6 +108,7 @@ Sur un design avec le style personnalisé `jd-meteo-*`, en carte complète puis 
 | Lever / Coucher du soleil, Indice UV max | | Aujourd'hui |
 | Station, Température mesurée, Heure de la mesure | | Dernière mesure de la station |
 | Correction appliquée | numérique, °C | Décalage appliqué au modèle principal (0 si pas de correction) |
+| Référence de la correction | texte | « capteur … » ou « station … » |
 | Modèle | texte | Modèle principal |
 | Vigilance Météo-France | numérique | Couleur la plus forte en cours aujourd'hui dans le département : 1 verte, 2 jaune, 3 orange, 4 rouge (0 : pas de donnée) |
 | Vigilance (texte) | texte | Par exemple « orange vent violent, jaune orages » ; vide si tout est vert |
