@@ -418,6 +418,7 @@ class meteoville extends eqLogic {
     if (!is_array($sent)) $sent = array();
     foreach ($sent as $k => $at) if (time() - $at > self::ALERT_MEMORY) unset($sent[$k]);
     $new = array_diff_key($alerts, $sent);
+    if ($this->previewOnly) return;
     if ($new && trim($this->getConfiguration('send_cmd', '')) !== '') {
       $this->sendMessage(meteovilleEngine::alertMessage($city['name'], $new, $emoji), 'alerte');
       foreach ($new as $k => $text) $sent[$k] = time();
@@ -425,9 +426,16 @@ class meteoville extends eqLogic {
     $this->setCache('alertSent', $sent);
   }
 
-  /** Alerts as they stand (refreshed first if older than 10 min), for the test button. */
+  private $previewOnly = false;
+
+  /** Alerts as they stand, checked again now but not sent, for the test button. */
   public function alertPreview() {
-    if (time() - (int) $this->getCache('lastRefresh', 0) > self::FRESH_SECONDS) $this->refreshWeather();
+    $this->previewOnly = true;
+    try {
+      $this->refreshWeather();
+    } finally {
+      $this->previewOnly = false;
+    }
     $cmd = $this->getCmd('info', 'alert');
     $text = is_object($cmd) ? (string) $cmd->execCmd() : '';
     $out = $text !== '' ? meteovilleEngine::alertMessage($this->city()['name'], explode("\n", $text), (bool) $this->getConfiguration('emoji', 1))
