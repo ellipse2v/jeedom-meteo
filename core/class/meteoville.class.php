@@ -167,6 +167,11 @@ class meteoville extends eqLogic {
       throw new Exception(__('Seuil de rafales invalide (entre 30 et 250 km/h, vide pour désactiver)', __FILE__));
     }
     if ($this->getConfiguration('alert_vigilance') === '') $this->setConfiguration('alert_vigilance', 3);
+    // fall alert on by default (3 hPa) the first time a pressure sensor is set; emptied later = off
+    if (trim($this->getConfiguration('local_pressure_cmd', '')) !== '' && !$this->getConfiguration('alert_pressure_init', 0)) {
+      if (trim($this->getConfiguration('alert_pressure', '')) === '') $this->setConfiguration('alert_pressure', 3);
+      $this->setConfiguration('alert_pressure_init', 1);
+    }
     $fall = trim($this->getConfiguration('alert_pressure', ''));
     if ($fall !== '' && (!is_numeric($fall) || $fall < 1 || $fall > 20)) {
       throw new Exception(__('Chute de pression invalide (entre 1 et 20 hPa en 3 h, vide pour désactiver)', __FILE__));

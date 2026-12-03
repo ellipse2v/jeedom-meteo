@@ -77,7 +77,7 @@ calculé dans tous les cas, plus juste avec le capteur.
 Avec la **pression**, le plugin la ramène au niveau de la mer (pour la comparer aux cartes et aux
 autres stations), calcule sa tendance sur 3 heures (stable, en hausse ou en baisse, lente, rapide ou
 très rapide) et peut envoyer une alerte si elle chute d'au moins 3 hPa en 3 heures (réglage
-*Chute de pression* dans la section Alertes), ce qui annonce souvent un coup de vent. Le bulletin
+*Chute de pression* dans la section Alertes, réglé à 3 hPa dès que le capteur de pression est renseigné ; videz-le pour désactiver), ce qui annonce souvent un coup de vent. Le bulletin
 l'indique : « Pression 1 008 hPa, en baisse rapide (−3,4 hPa en 3 h) ».
 
 L'historique des commandes est activé automatiquement. Placez le capteur dehors, à l'ombre et à
