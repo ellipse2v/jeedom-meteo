@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3 (2026-12-03)
+
+- Le bulletin ne cite plus la dernière mesure de la station si elle a plus de 3 heures.
+
 ## 1.2 (2026-12-02)
 
 - Fichier de licence (AGPL v3) et captures du widget dans la documentation.

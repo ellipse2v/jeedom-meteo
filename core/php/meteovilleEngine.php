@@ -14,6 +14,8 @@
  */
 
 class meteovilleEngine {
+  // Hours after which the last station measurement is left out of the bulletin (same rule as the site)
+  const MAX_MEASURE_AGE = 3;
   const FORECAST_URL = 'https://api.open-meteo.com/v1/forecast';
   const ENSEMBLE_URL = 'https://ensemble-api.open-meteo.com/v1/ensemble';
   const MF_DATASET = '6569b4473bedf2e7abad3b72'; // "Données climatologiques de base - horaires"
@@ -843,12 +845,13 @@ class meteovilleEngine {
         if ($w) $now .= ', ' . $w;
         $lines[] = ($emoji ? self::codeEmoji($h['weather_code'][$i], (bool) $h['is_day'][$i]) . ' ' : '') . $now;
       }
+      // Only a recent measurement is worth reading (Météo-France on data.gouv.fr is 6 to 30 h late)
       if (!empty($opts['station']['last'])) {
         $st = $opts['station'];
         $local = self::utcToLocal($st['last']['time'], $forecast['utcOffset']);
-        $age = self::hoursBetween($local, $nowKey);
-        $lines[] = ($emoji ? '🌡️ ' : '') . 'Mesuré à ' . $st['station']['name'] . ' : ' . self::fmtNum($st['last']['t']) . '° à ' . (int) substr($local, 11, 2) . 'h'
-          . ($local < $today ? ' hier' : '') . ($age >= 3 ? ' (il y a ' . $age . ' h)' : '');
+        if (self::hoursBetween($local, $nowKey) <= self::MAX_MEASURE_AGE) {
+          $lines[] = ($emoji ? '🌡️ ' : '') . 'Mesuré à ' . $st['station']['name'] . ' : ' . self::fmtNum($st['last']['t']) . '° à ' . (int) substr($local, 11, 2) . 'h';
+        }
       }
     }
 

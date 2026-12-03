@@ -157,7 +157,8 @@ foreach (array('auto', 'today', 'tomorrow') as $mode) {
 }
 $evening = meteovilleEngine::bulletin($fc, '2026-12-02T20:00', array_merge($opts, array('mode' => 'auto', 'emoji' => false)));
 echo "\n----- bulletin auto, 20h, sans emoji -----\n$evening\n\n";
-check('old measurement shows its age', strpos(meteovilleEngine::bulletin($fc, '2026-12-02T16:00', $opts), '(il y a 12 h)') !== false);
+check('old measurement left out', strpos(meteovilleEngine::bulletin($fc, '2026-12-02T16:00', $opts), 'Mesuré à') === false);
+check('recent measurement shown', strpos(meteovilleEngine::bulletin($fc, '2026-12-02T06:00', $opts), 'Mesuré à Saint-Maur (ST-MAUR) : 5° à 4h') !== false);
 $wd = meteovilleEngine::widgetData($fc, $nowKey, 5);
 check('widget: 24 hours from now', count($wd['hours']) === 24 && $wd['hours'][0]['h'] === 10);
 check('widget: days available (3 in fixture)', count($wd['days']) === 3 && $wd['days'][1]['label'] === 'Demain' && $wd['days'][2]['label'] === 'Ven 4');

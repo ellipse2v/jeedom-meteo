@@ -51,7 +51,7 @@ dépendance : seulement PHP avec curl, déjà présent dans Jeedom.
 Les prévisions sont mises à jour toutes les 30 minutes (et à chaque sauvegarde), l'erreur des modèles à
 la station toutes les 3 heures. En France les mesures publiées par Météo-France ont 6 à 30 heures de
 retard : c'est suffisant pour mesurer l'erreur des modèles, mais la « température mesurée » n'est pas
-une valeur en temps réel. En Islande elles sont horaires.
+une valeur en temps réel. En Islande elles sont horaires. Le bulletin ne cite la mesure que si elle a moins de 3 heures.
 
 ## Widget
 
@@ -102,7 +102,6 @@ Exemple de bulletin :
 ```
 📍 Météo Saint-Maur-des-Fossés, mercredi 2 décembre à 7h
 ☁️ Maintenant : 4° (ressenti 1°), couvert, vent SO 15 km/h
-🌡️ Mesuré à Saint-Maur (ST-MAUR) : 5° à 1h
 
 🌧️ Aujourd'hui : Pluie faible, 3° / 9°, 2,4 mm (70 %), vent SO 20 km/h, rafales 55
 ☁️ Matin : Couvert, 4° à 6°, sec, vent 15 km/h
