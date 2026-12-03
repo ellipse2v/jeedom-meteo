@@ -475,16 +475,16 @@ class meteovilleEngine {
   }
 
   /** Temperature of each model at the station over the last days, UTC. */
-  public function fetchModelsAtStation($station, $modelIds, $pastDays = 3) {
+  public function fetchModelsAtStation($station, $modelIds, $pastDays = 3, $var = 'temperature_2m') {
     $q = array(
-      'latitude' => $station['lat'], 'longitude' => $station['lon'], 'hourly' => 'temperature_2m',
+      'latitude' => $station['lat'], 'longitude' => $station['lon'], 'hourly' => $var,
       'models' => $modelIds, 'past_days' => $pastDays, 'forecast_days' => 1, 'timezone' => 'GMT',
       'elevation' => isset($station['elevation']) ? $station['elevation'] : null,
     );
     $raw = $this->get(self::FORECAST_URL . '?' . self::query($q));
     $series = array();
     foreach ($modelIds as $m) {
-      $key = count($modelIds) > 1 ? 'temperature_2m_' . $m : 'temperature_2m';
+      $key = count($modelIds) > 1 ? $var . '_' . $m : $var;
       if (!isset($raw['hourly'][$key])) continue;
       $v = $raw['hourly'][$key];
       if (count(array_filter($v, function ($x) { return $x !== null; }))) $series[$m] = $v;
@@ -589,6 +589,102 @@ class meteovilleEngine {
       'station' => $station, 'last' => end($obs), 'scores' => $scores ?: $long,
       'long' => $long, 'days' => (int) round(count($obs) / 24),
     );
+  }
+
+  /* ---------- local humidity and pressure ---------- */
+
+  const MAX_RH_CORRECTION = 20;   // % of relative humidity
+  const PRESSURE_FALL = 3.0;      // hPa in 3 hours: a fast fall, often before strong wind
+
+  /** Scores of the models' relative humidity against the sensor over the last 3 days. */
+  public function humidityScores($city, $obs, $modelIds, $nowTs = null) {
+    $nowTs = $nowTs === null ? time() : $nowTs;
+    $from = gmdate('Y-m-d\TH:00', $nowTs - 3 * 86400);
+    $recent = array_values(array_filter($obs, function ($o) use ($from) { return strcmp($o['time'], $from) >= 0; }));
+    if (count($recent) < 12) return null;
+    $station = array('lat' => $city['lat'], 'lon' => $city['lon']);
+    if (isset($city['elevation'])) $station['elevation'] = $city['elevation'];
+    $at = $this->fetchModelsAtStation($station, $modelIds, 3, 'relative_humidity_2m');
+    return self::scoreModels($recent, $at, gmdate('Y-m-d\TH:00', $nowTs)) ?: null;
+  }
+
+  /** Remove each model's humidity bias (at most 20 %), keeping values between 0 and 100 %. */
+  public static function applyHumidityCorrection($forecast, $scores) {
+    if (!$scores) return $forecast;
+    $fallback = end($forecast['models']);
+    $h = &$forecast['hourly'];
+    foreach ($h['relative_humidity_2m'] as $i => $v) {
+      if ($v === null) continue;
+      $m = isset($h['source'][$i]) ? $h['source'][$i] : $fallback;
+      if (!isset($scores[$m])) continue;
+      $c = max(-self::MAX_RH_CORRECTION, min(self::MAX_RH_CORRECTION, $scores[$m]['bias']));
+      $h['relative_humidity_2m'][$i] = (int) round(max(1, min(100, $v - $c)));
+    }
+    unset($h);
+    return $forecast;
+  }
+
+  /** Dew point (°C, Magnus formula). */
+  public static function dewPoint($t, $rh) {
+    if ($t === null || $rh === null || $rh <= 0) return null;
+    $g = log($rh / 100) + 17.62 * $t / (243.12 + $t);
+    return 243.12 * $g / (17.62 - $g);
+  }
+
+  /**
+   * Fog or white frost in the coming night (18h to 9h): air close to saturation, little wind;
+   * frost when it is also at or below 1 °C. Returns [kind, first hour key, min temperature] or null.
+   */
+  public static function nightRisk($forecast, $nowKey) {
+    $h = $forecast['hourly'];
+    $start = substr($nowKey, 11, 2) < '09' ? substr($nowKey, 0, 10) . 'T00:00' : substr($nowKey, 0, 10) . 'T18:00';
+    $end = substr($nowKey, 11, 2) < '09' ? substr($nowKey, 0, 10) . 'T09:00' : self::nextDay(substr($nowKey, 0, 10)) . 'T09:00';
+    $fog = $frost = null;
+    foreach ($h['time'] as $i => $t) {
+      if (strcmp($t, $nowKey) < 0 || strcmp($t, $start) < 0 || strcmp($t, $end) > 0) continue;
+      $temp = $h['temperature_2m'][$i];
+      $td = self::dewPoint($temp, $h['relative_humidity_2m'][$i]);
+      $wind = $h['wind_speed_10m'][$i];
+      if ($td === null || $wind === null || $wind > 12 || ($h['precipitation'][$i] ?: 0) > 0) continue;
+      if ($temp <= 1 && $temp - $td <= 2) {
+        if ($frost === null) $frost = array('gelée blanche', $t, $temp);
+        $frost[2] = min($frost[2], $temp);
+      } elseif ($temp - $td <= 1 && $fog === null) {
+        $fog = array('brouillard', $t, $temp);
+      }
+    }
+    return $frost ?: $fog;
+  }
+
+  public static function nightRiskText($risk) {
+    if (!$risk) return '';
+    return ucfirst($risk[0]) . ' possible vers ' . (int) substr($risk[1], 11, 2) . 'h'
+      . ($risk[0] === 'gelée blanche' ? ' (' . self::fmtTemp($risk[2]) . ')' : '');
+  }
+
+  /** Station pressure (hPa) reduced to sea level, so that it compares with weather maps. */
+  public static function seaLevelPressure($p, $elevation, $t = 10.0) {
+    if ($p === null || !$elevation) return $p;
+    return $p * pow(1 - 0.0065 * $elevation / ($t + 0.0065 * $elevation + 273.15), -5.257);
+  }
+
+  /**
+   * Pressure change over the last 3 hours from [unix time, hPa] points: [change, text] or null.
+   * Thresholds of the usual barometric tendency scale.
+   */
+  public static function pressureTrend($points, $nowTs = null) {
+    $nowTs = $nowTs === null ? time() : $nowTs;
+    $pts = array_values(array_filter($points, function ($p) use ($nowTs) { return is_numeric($p[1]) && $p[0] <= $nowTs && $p[0] >= $nowTs - 4 * 3600; }));
+    if (count($pts) < 2) return null;
+    usort($pts, function ($a, $b) { return $a[0] - $b[0]; });
+    $last = end($pts);
+    $ref = null;
+    foreach ($pts as $p) if ($p[0] <= $last[0] - 3 * 3600) $ref = $p;
+    if ($ref === null) return null; // less than 3 hours of history
+    $d = (float) $last[1] - (float) $ref[1];
+    $a = abs($d);
+    $txt = $a < 0.5 ? 'stable' : ($d > 0 ? 'en hausse' : 'en baisse') . ($a >= 6 ? ' très rapide' : ($a >= 3 ? ' rapide' : ($a < 1.5 ? ' lente' : '')));
+    return array(round($d, 1), $txt);
   }
 
   private static function keyTs($k) {
@@ -1039,6 +1135,10 @@ class meteovilleEngine {
           . ' ' . $v['name'] . (isset($opts['dep']) ? ' (' . $opts['dep'] . ')' : '') . ($span !== '' ? ', ' . $span : '') . '.';
       }
     }
+    if (!empty($opts['pressureFall']) && isset($opts['pressureTrend'][0]) && $opts['pressureTrend'][0] <= -$opts['pressureFall']) {
+      $out['pressure:' . $today] = ($emoji ? '📉 ' : '') . 'Chute rapide de la pression : ' . self::fmtNum($opts['pressureTrend'][0]) . ' hPa en 3 h'
+        . (isset($opts['pressure']) ? ' (' . self::fmtNum($opts['pressure'], 0) . ' hPa)' : '') . ', coup de vent possible.';
+    }
     $threshold = isset($opts['gust']) ? (float) $opts['gust'] : 0;
     if ($threshold > 0) {
       foreach (self::gustAlerts($forecast, $nowKey, $threshold) as $g) {
@@ -1086,9 +1186,17 @@ class meteovilleEngine {
         $st = $opts[$src];
         $local = self::utcToLocal($st['last']['time'], $forecast['utcOffset']);
         if (self::hoursBetween($local, $nowKey) <= self::MAX_MEASURE_AGE) {
-          $lines[] = ($emoji ? '🌡️ ' : '') . 'Mesuré ' . ($src === 'sensor' ? 'par ' : 'à ') . $st['station']['name'] . ' : ' . self::fmtNum($st['last']['t']) . '° à ' . (int) substr($local, 11, 2) . 'h';
+          $lines[] = ($emoji ? '🌡️ ' : '') . 'Mesuré ' . ($src === 'sensor' ? 'par ' : 'à ') . $st['station']['name'] . ' : ' . self::fmtNum($st['last']['t']) . '°'
+            . ($src === 'sensor' && isset($st['humidity']) ? ', ' . (int) round($st['humidity']) . ' %' : '') . ' à ' . (int) substr($local, 11, 2) . 'h';
         }
       }
+      if (isset($opts['sensor']['pressure'])) {
+        $ps = $opts['sensor'];
+        $lines[] = ($emoji ? '🧭 ' : '') . 'Pression ' . self::fmtNum($ps['pressure'], 0) . ' hPa'
+          . (isset($ps['pressureTrend']) ? ', ' . $ps['pressureTrend'][1] . ($ps['pressureTrend'][1] !== 'stable' ? ' (' . self::fmtSigned($ps['pressureTrend'][0]) . ' hPa en 3 h)' : '') : '');
+      }
+      $risk = self::nightRisk($forecast, $nowKey);
+      if ($risk) $lines[] = ($emoji ? ($risk[0] === 'brouillard' ? '🌫️ ' : '❄️ ') : '') . self::nightRiskText($risk) . (substr($nowKey, 11, 2) < '09' ? ' ce matin.' : ' cette nuit.');
     }
 
     $days = array();

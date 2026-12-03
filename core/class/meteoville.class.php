@@ -69,6 +69,10 @@ class meteoville extends eqLogic {
     'station_time' => array('Heure de la mesure', 'info', 'string', '', 0, ''),
     'correction' => array('Correction appliquée', 'info', 'numeric', '°C', 0, ''),
     'correction_source' => array('Référence de la correction', 'info', 'string', '', 0, ''),
+    'pressure' => array('Pression (niveau de la mer)', 'info', 'numeric', 'hPa', 0, 'WEATHER_PRESSURE'),
+    'pressure_trend' => array('Tendance pression 3 h', 'info', 'numeric', 'hPa', 0, ''),
+    'pressure_trend_text' => array('Tendance pression (texte)', 'info', 'string', '', 0, ''),
+    'night_risk' => array('Brouillard ou gelée cette nuit', 'info', 'string', '', 0, ''),
     'model' => array('Modèle', 'info', 'string', '', 0, ''),
     'vigilance' => array('Vigilance Météo-France', 'info', 'numeric', '', 0, ''),
     'vigilance_text' => array('Vigilance (texte)', 'info', 'string', '', 0, ''),
@@ -163,6 +167,10 @@ class meteoville extends eqLogic {
       throw new Exception(__('Seuil de rafales invalide (entre 30 et 250 km/h, vide pour désactiver)', __FILE__));
     }
     if ($this->getConfiguration('alert_vigilance') === '') $this->setConfiguration('alert_vigilance', 3);
+    $fall = trim($this->getConfiguration('alert_pressure', ''));
+    if ($fall !== '' && (!is_numeric($fall) || $fall < 1 || $fall > 20)) {
+      throw new Exception(__('Chute de pression invalide (entre 1 et 20 hPa en 3 h, vide pour désactiver)', __FILE__));
+    }
     if ($this->getConfiguration('correction') === '') $this->setConfiguration('correction', 1);
     if ($this->getConfiguration('emoji') === '') $this->setConfiguration('emoji', 1);
     if ($this->getConfiguration('widget') === '') $this->setConfiguration('widget', 1);
@@ -194,6 +202,7 @@ class meteoville extends eqLogic {
     // settings changed: forget the station scores and fetch now (errors are only logged)
     cache::delete('meteoville::station::' . $this->getId());
     cache::delete('meteoville::sensor::' . $this->getId());
+    cache::delete('meteoville::sensorhum::' . $this->getId());
     if ($this->getIsEnable() && $this->isConfigured()) {
       try {
         $this->refreshWeather();
@@ -287,20 +296,83 @@ class meteoville extends eqLogic {
    * Scores of the models against the local sensor chosen in the equipment (a Jeedom info command with
    * history, for example an Aqara temperature), cached 1 hour; its current value is read live.
    */
-  private function sensorData($engine, $city, $offsetSec) {
-    $target = trim($this->getConfiguration('local_temp_cmd', ''));
+  /** Info command of the local sensor set in $configKey (history switched on), or null. */
+  private function sensorCmd($configKey) {
+    $target = trim($this->getConfiguration($configKey, ''));
     if ($target === '') return null;
     $cmd = cmd::byId(str_replace('#', '', cmd::humanReadableToCmd($target)));
     if (!is_object($cmd) || $cmd->getType() !== 'info') {
-      log::add(__CLASS__, 'warning', $this->getHumanName() . ' : capteur local introuvable : ' . $target);
+      log::add(__CLASS__, 'warning', $this->getHumanName() . ' : commande du capteur local introuvable : ' . $target);
       return null;
     }
     if (!$cmd->getIsHistorized()) {
-      // the scores need its history
+      // the scores and the pressure trend need its history
       $cmd->setIsHistorized(1);
       $cmd->save();
       log::add(__CLASS__, 'info', $this->getHumanName() . ' : historique activé sur ' . $cmd->getHumanName());
     }
+    return $cmd;
+  }
+
+  /** [unix time, value] points of a command over the last $seconds. */
+  private static function historyPoints($cmd, $seconds) {
+    $points = array();
+    foreach ($cmd->getHistory(date('Y-m-d H:i:s', time() - $seconds), date('Y-m-d H:i:s')) as $h) {
+      $points[] = array(strtotime($h->getDatetime()), $h->getValue());
+    }
+    return $points;
+  }
+
+  /** Current value of a command and the time of that value, or null. */
+  private static function currentValue($cmd) {
+    $value = $cmd->execCmd();
+    $at = strtotime($cmd->getValueDate() ?: $cmd->getCollectDate());
+    return is_numeric($value) && $at ? array((float) $value, $at) : null;
+  }
+
+  /**
+   * Humidity and pressure of the local sensor: current humidity, model humidity scores (cached
+   * 1 hour), pressure reduced to sea level and its 3-hour trend.
+   */
+  private function sensorExtras($engine, $city) {
+    $out = array();
+    $hum = $this->sensorCmd('local_hum_cmd');
+    if ($hum) {
+      $cur = self::currentValue($hum);
+      if ($cur && time() - $cur[1] < 3 * 3600) $out['humidity'] = $cur[0];
+      $key = 'meteoville::sensorhum::' . $this->getId();
+      $cached = cache::byKey($key)->getValue(null);
+      if (is_array($cached) && isset($cached['at']) && time() - $cached['at'] < self::SENSOR_TTL) {
+        $out['humidityScores'] = $cached['data'];
+      } else {
+        $scores = null;
+        try {
+          $ids = array_values(array_unique(array($city['models']['shortRange'], $city['models']['fallback'])));
+          $scores = $engine->humidityScores($city, meteovilleEngine::hourlyMeans(self::historyPoints($hum, 3 * 86400)), $ids);
+        } catch (Exception $e) {
+          log::add(__CLASS__, 'warning', $this->getHumanName() . ' : humidité du capteur : ' . $e->getMessage());
+        }
+        cache::set($key, array('at' => time(), 'data' => $scores), self::SENSOR_TTL);
+        $out['humidityScores'] = $scores;
+      }
+    }
+    $pres = $this->sensorCmd('local_pressure_cmd');
+    if ($pres) {
+      $cur = self::currentValue($pres);
+      $points = self::historyPoints($pres, 4 * 3600);
+      if ($cur) $points[] = array($cur[1], $cur[0]);
+      if ($cur && time() - $cur[1] < 3 * 3600 && $cur[0] > 500) {
+        $elev = isset($city['elevation']) ? $city['elevation'] : 0;
+        $out['pressure'] = meteovilleEngine::seaLevelPressure($cur[0], $elev);
+        $out['pressureTrend'] = meteovilleEngine::pressureTrend($points);
+      }
+    }
+    return $out;
+  }
+
+  private function sensorData($engine, $city, $offsetSec) {
+    $cmd = $this->sensorCmd('local_temp_cmd');
+    if (!$cmd) return null;
     $key = 'meteoville::sensor::' . $this->getId();
     $cached = cache::byKey($key)->getValue(null);
     if (is_array($cached) && isset($cached['at'], $cached['cmd']) && $cached['cmd'] == $cmd->getId() && time() - $cached['at'] < self::SENSOR_TTL) {
@@ -308,11 +380,7 @@ class meteoville extends eqLogic {
     } else {
       $data = null;
       try {
-        $points = array();
-        foreach ($cmd->getHistory(date('Y-m-d H:i:s', time() - self::SENSOR_DAYS * 86400), date('Y-m-d H:i:s')) as $h) {
-          $points[] = array(strtotime($h->getDatetime()), $h->getValue());
-        }
-        $obs = meteovilleEngine::hourlyMeans($points);
+        $obs = meteovilleEngine::hourlyMeans(self::historyPoints($cmd, self::SENSOR_DAYS * 86400));
         $ids = array_values(array_unique(array($city['models']['shortRange'], $city['models']['fallback'], $city['models']['ensemble'])));
         $eq = $cmd->getEqLogic();
         $data = $engine->sensorStation($city, $obs, is_object($eq) ? $eq->getName() : $cmd->getName(), $ids, $offsetSec);
@@ -329,9 +397,8 @@ class meteoville extends eqLogic {
       cache::set($key, array('at' => time(), 'cmd' => $cmd->getId(), 'data' => $data), self::SENSOR_TTL);
     }
     if ($data !== null) {
-      $value = $cmd->execCmd();
-      $at = strtotime($cmd->getValueDate() ?: $cmd->getCollectDate());
-      if (is_numeric($value) && $at) $data['last'] = array('time' => gmdate('Y-m-d\TH:00', $at), 't' => (float) $value, 'rain' => null);
+      $cur = self::currentValue($cmd);
+      if ($cur) $data['last'] = array('time' => gmdate('Y-m-d\TH:00', $cur[1]), 't' => $cur[0], 'rain' => null);
     }
     return $data;
   }
@@ -355,6 +422,12 @@ class meteoville extends eqLogic {
     $station = $this->stationData($engine, $city);
     // the local sensor, when it has enough history, is the reference: it is at the city itself
     $sensor = $this->sensorData($engine, $city, $forecast['utcOffset']);
+    $extras = $this->sensorExtras($engine, $city);
+    if ($extras) {
+      $base = $sensor ?: array('station' => array('provider' => 'jeedom', 'id' => 'capteur', 'name' => __('capteur local', __FILE__)), 'scores' => null);
+      $sensor = array_merge($base, $extras);
+    }
+    if ($correct && !empty($extras['humidityScores'])) $forecast = meteovilleEngine::applyHumidityCorrection($forecast, $extras['humidityScores']);
     $ref = $sensor && $sensor['scores'] ? $sensor : ($station && $station['scores'] ? $station : null);
     $corrected = $correct && $ref !== null;
     if ($corrected) {
@@ -372,6 +445,12 @@ class meteoville extends eqLogic {
     $hourNow = (int) substr($nowKey, 11, 2);
     $correction = $corrected ? round(-meteovilleEngine::correctionAt($ref['scores'], isset($ref['long']) ? $ref['long'] : null, $model, $hourNow), 1) : null;
     $this->checkAndUpdateCmd('correction', $correction !== null ? $correction : 0);
+    if (isset($sensor['pressure'])) {
+      $this->checkAndUpdateCmd('pressure', round($sensor['pressure'], 1));
+      $this->checkAndUpdateCmd('pressure_trend', isset($sensor['pressureTrend']) ? $sensor['pressureTrend'][0] : null);
+      $this->checkAndUpdateCmd('pressure_trend_text', isset($sensor['pressureTrend']) ? $sensor['pressureTrend'][1] : '');
+    }
+    $this->checkAndUpdateCmd('night_risk', meteovilleEngine::nightRiskText(meteovilleEngine::nightRisk($forecast, $nowKey)));
     $this->checkAndUpdateCmd('correction_source', $corrected ? ($ref === $sensor ? 'capteur ' : 'station ') . $ref['station']['name'] : '');
     if ($station) {
       $this->checkAndUpdateCmd('station_name', $station['station']['name']);
@@ -387,7 +466,7 @@ class meteoville extends eqLogic {
     $this->checkAndUpdateCmd('bulletin_today', meteovilleEngine::bulletin($forecast, $nowKey, $opts + array('mode' => 'today')));
     $this->checkAndUpdateCmd('bulletin_tomorrow', meteovilleEngine::bulletin($forecast, $nowKey, $opts + array('mode' => 'tomorrow')));
     try {
-      $this->checkAlerts($engine, $city, $forecast, $nowKey);
+      $this->checkAlerts($engine, $city, $forecast, $nowKey, $sensor);
     } catch (Exception $e) {
       log::add(__CLASS__, 'warning', $this->getHumanName() . ' : alertes : ' . $e->getMessage());
     }
@@ -437,7 +516,7 @@ class meteoville extends eqLogic {
   }
 
   /** Update the vigilance and alert commands, and send each new alert once to the message commands. */
-  private function checkAlerts($engine, $city, $forecast, $nowKey) {
+  private function checkAlerts($engine, $city, $forecast, $nowKey, $sensor = null) {
     $level = (int) $this->getConfiguration('alert_vigilance', 3);
     $vig = array();
     $dep = null;
@@ -474,6 +553,9 @@ class meteoville extends eqLogic {
     $alerts = meteovilleEngine::alerts($forecast, $nowKey, array(
       'name' => $city['name'], 'dep' => $dep, 'vigilance' => $vig, 'vigilanceLevel' => $level,
       'gust' => (float) $this->getConfiguration('alert_gust', 0), 'emoji' => $emoji,
+      'pressureFall' => (float) $this->getConfiguration('alert_pressure', 0),
+      'pressureTrend' => isset($sensor['pressureTrend']) ? $sensor['pressureTrend'] : null,
+      'pressure' => isset($sensor['pressure']) ? $sensor['pressure'] : null,
     ));
     $this->checkAndUpdateCmd('alert', implode("\n", $alerts));
     $this->setCache('alertStatus', implode("\n", $status));

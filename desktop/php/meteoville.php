@@ -203,7 +203,33 @@ $eqLogics = eqLogic::byType($plugin->getId());
                   <div class="input-group">
                     <input type="text" class="eqLogicAttr form-control roundedLeft" data-l1key="configuration" data-l2key="local_temp_cmd" placeholder="#[Jardin][Aqara][Température]#">
                     <span class="input-group-btn">
-                      <a class="btn btn-default roundedRight" id="bt_meteovilleSelectSensor" title="{{Choisir une commande}}"><i class="fas fa-list-alt"></i></a>
+                      <a class="btn btn-default roundedRight bt_meteovilleSelectInfo" data-target="local_temp_cmd" title="{{Choisir une commande}}"><i class="fas fa-list-alt"></i></a>
+                    </span>
+                  </div>
+                </div>
+              </div>
+              <div class="form-group">
+                <label class="col-sm-4 control-label">{{Capteur local (humidité)}}
+                  <sup><i class="fas fa-question-circle tooltips" title="{{Facultatif. Corrige l'humidité prévue (écart des modèles sur 3 jours) et affine le risque de brouillard ou de gelée blanche.}}"></i></sup>
+                </label>
+                <div class="col-sm-6">
+                  <div class="input-group">
+                    <input type="text" class="eqLogicAttr form-control roundedLeft" data-l1key="configuration" data-l2key="local_hum_cmd" placeholder="#[Jardin][Aqara][Humidité]#">
+                    <span class="input-group-btn">
+                      <a class="btn btn-default roundedRight bt_meteovilleSelectInfo" data-target="local_hum_cmd" title="{{Choisir une commande}}"><i class="fas fa-list-alt"></i></a>
+                    </span>
+                  </div>
+                </div>
+              </div>
+              <div class="form-group">
+                <label class="col-sm-4 control-label">{{Capteur local (pression)}}
+                  <sup><i class="fas fa-question-circle tooltips" title="{{Facultatif, en hPa. Pression ramenée au niveau de la mer, tendance sur 3 heures et alerte en cas de chute rapide.}}"></i></sup>
+                </label>
+                <div class="col-sm-6">
+                  <div class="input-group">
+                    <input type="text" class="eqLogicAttr form-control roundedLeft" data-l1key="configuration" data-l2key="local_pressure_cmd" placeholder="#[Jardin][Aqara][Pression]#">
+                    <span class="input-group-btn">
+                      <a class="btn btn-default roundedRight bt_meteovilleSelectInfo" data-target="local_pressure_cmd" title="{{Choisir une commande}}"><i class="fas fa-list-alt"></i></a>
                     </span>
                   </div>
                 </div>
@@ -314,6 +340,17 @@ $eqLogics = eqLogic::byType($plugin->getId());
                   <div class="input-group">
                     <input type="number" min="30" max="250" step="5" class="eqLogicAttr form-control roundedLeft" data-l1key="configuration" data-l2key="alert_gust" placeholder="80">
                     <span class="input-group-addon roundedRight">km/h</span>
+                  </div>
+                </div>
+              </div>
+              <div class="form-group">
+                <label class="col-sm-4 control-label">{{Chute de pression}}
+                  <sup><i class="fas fa-question-circle tooltips" title="{{Avec le capteur de pression : alerte si la pression baisse d'au moins cette valeur en 3 heures (3 hPa : chute rapide). Vide : désactivé.}}"></i></sup>
+                </label>
+                <div class="col-sm-6">
+                  <div class="input-group">
+                    <input type="number" min="1" max="20" step="0.5" class="eqLogicAttr form-control roundedLeft" data-l1key="configuration" data-l2key="alert_pressure" placeholder="3">
+                    <span class="input-group-addon roundedRight">{{hPa en 3 h}}</span>
                   </div>
                 </div>
               </div>

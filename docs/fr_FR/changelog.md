@@ -2,6 +2,7 @@
 
 ## 1.4 (2026-12-03)
 
+- Humidité et pression du capteur local : correction de l'humidité prévue, risque de brouillard ou de gelée blanche, pression au niveau de la mer, tendance sur 3 h et alerte de chute rapide.
 - Capteur local (température d'un capteur Jeedom, par exemple Aqara) en plus de la station : correction en temps réel sur 30 jours d'historique, selon l'heure de la journée ; mesure citée dans le bulletin ; commande « Référence de la correction ».
 
 ## 1.3 (2026-12-03)

@@ -196,6 +196,35 @@ $sens['last'] = array('time' => gmdate('Y-m-d\TH:00', $now), 't' => 6.3);
 $bs = meteovilleEngine::bulletin($fc, $nowKey, array_merge($opts, array('sensor' => $sens, 'reference' => $sens, 'mode' => 'auto')));
 check('bulletin: sensor measurement and reference', strpos($bs, 'Mesuré par Aqara jardin : 6,3° à 10h') !== false && strpos($bs, '(capteur Aqara jardin)') !== false);
 
+// Humidity, dew point, night risk, pressure
+check('dew point 10 °C at 50 % is about 0 °C', abs(meteovilleEngine::dewPoint(10, 50) - 0.0) < 0.2);
+$hf = meteovilleEngine::applyHumidityCorrection($f, array('meteofrance_seamless' => array('bias' => 30, 'n' => 50), 'best_match' => array('bias' => -10, 'n' => 50)));
+check('humidity: bias capped at 20 % and kept within 100 %', $hf['hourly']['relative_humidity_2m'][0] === 60 && $hf['hourly']['relative_humidity_2m'][60] === 90);
+$nf = $f;
+foreach ($nf['hourly']['time'] as $i => $t) {
+  $nf['hourly']['relative_humidity_2m'][$i] = 98;
+  $nf['hourly']['wind_speed_10m'][$i] = 4;
+  $nf['hourly']['temperature_2m'][$i] = substr($t, 11, 2) >= '23' || substr($t, 0, 10) === '2026-12-03' ? 0.5 : 6;
+}
+$risk = meteovilleEngine::nightRisk($nf, '2026-12-02T20:00');
+check('night risk: fog first, then white frost wins', $risk && $risk[0] === 'gelée blanche' && $risk[1] === '2026-12-02T23:00');
+check('night risk text', meteovilleEngine::nightRiskText($risk) === 'Gelée blanche possible vers 23h (1°)');
+$fogOnly = $nf;
+foreach ($fogOnly['hourly']['temperature_2m'] as $i => $v) $fogOnly['hourly']['temperature_2m'][$i] = 6;
+check('night risk: fog', meteovilleEngine::nightRisk($fogOnly, '2026-12-02T20:00')[0] === 'brouillard');
+check('night risk: none when dry', meteovilleEngine::nightRisk($f, '2026-12-02T20:00') === null);
+check('sea level pressure at 48 m', abs(meteovilleEngine::seaLevelPressure(1000, 48) - 1005.8) < 0.3);
+$pp = array(array($now - 3.5 * 3600, 1012.0), array($now - 3 * 3600, 1011.5), array($now - 3600, 1009.8), array($now, 1007.9));
+$tr = meteovilleEngine::pressureTrend($pp, $now);
+check('pressure trend: -3.6 hPa in 3 h, fast fall', $tr === array(-3.6, 'en baisse rapide'));
+check('pressure trend: needs 3 hours', meteovilleEngine::pressureTrend(array_slice($pp, 2), $now) === null);
+check('pressure trend: stable', meteovilleEngine::pressureTrend(array(array($now - 3 * 3600, 1010), array($now, 1010.2)), $now)[1] === 'stable');
+$pa = meteovilleEngine::alerts($fc, $nowKey, array('pressureFall' => 3, 'pressureTrend' => $tr, 'pressure' => 1013.4));
+check('alert: fast pressure fall', isset($pa['pressure:2026-12-02']) && strpos($pa['pressure:2026-12-02'], '-3,6 hPa en 3 h (1 013 hPa)') !== false);
+check('alert: no alert on a slow fall', meteovilleEngine::alerts($fc, $nowKey, array('pressureFall' => 3, 'pressureTrend' => array(-1.2, 'en baisse lente'))) === array());
+$bp = meteovilleEngine::bulletin($fc, $nowKey, array_merge($opts, array('mode' => 'auto', 'sensor' => array('station' => array('name' => 'Aqara', 'provider' => 'jeedom'), 'last' => array('time' => gmdate('Y-m-d\TH:00', $now), 't' => 6.3), 'humidity' => 87, 'pressure' => 1013.4, 'pressureTrend' => $tr))));
+check('bulletin: humidity and pressure lines', strpos($bp, 'Mesuré par Aqara : 6,3°, 87 % à 10h') !== false && strpos($bp, 'Pression 1 013 hPa, en baisse rapide (−3,6 hPa en 3 h)') !== false);
+
 // Alerts: vigilance map (UTC times) and gusts above a threshold
 $item = function ($ph, $color, $spans) {
   $t = array();

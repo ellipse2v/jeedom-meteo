@@ -71,9 +71,11 @@ $('#bt_meteovilleSelectSendCmd').on('click', function () {
   })
 })
 
-$('#bt_meteovilleSelectSensor').on('click', function () {
+// Local sensor commands (temperature, humidity, pressure)
+$('.bt_meteovilleSelectInfo').on('click', function () {
+  var key = $(this).data('target')
   jeedom.cmd.getSelectModal({ cmd: { type: 'info', subType: 'numeric' } }, function (result) {
-    $('.eqLogicAttr[data-l1key=configuration][data-l2key=local_temp_cmd]').val(result.human)
+    $('.eqLogicAttr[data-l1key=configuration][data-l2key=' + key + ']').val(result.human)
   })
 })
 
