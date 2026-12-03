@@ -25,6 +25,8 @@ class meteoville extends eqLogic {
   const STATION_TTL = 10800;      // station scores: 3 h
   const NEAREST_TTL = 604800;     // nearest stations and data.gouv.fr resource ids: 7 days
   const FRESH_SECONDS = 600;      // a forecast younger than this is reused before sending
+  const VIGILANCE_TTL = 1500;     // vigilance map shared by every equipment: 25 min
+  const ALERT_MEMORY = 345600;    // an alert already sent is not sent again for 4 days
 
   // logicalId => [name, type, subType, unit, visible, generic type, order]
   const COMMANDS = array(
@@ -65,6 +67,9 @@ class meteoville extends eqLogic {
     'station_time' => array('Heure de la mesure', 'info', 'string', '', 0, ''),
     'correction' => array('Correction appliquée', 'info', 'numeric', '°C', 0, ''),
     'model' => array('Modèle', 'info', 'string', '', 0, ''),
+    'vigilance' => array('Vigilance Météo-France', 'info', 'numeric', '', 0, ''),
+    'vigilance_text' => array('Vigilance (texte)', 'info', 'string', '', 0, ''),
+    'alert' => array('Alertes', 'info', 'string', '', 0, ''),
     'bulletin' => array('Bulletin', 'info', 'string', '', 0, ''),
     'bulletin_today' => array('Bulletin aujourd’hui', 'info', 'string', '', 0, ''),
     'bulletin_tomorrow' => array('Bulletin demain', 'info', 'string', '', 0, ''),
@@ -150,6 +155,11 @@ class meteoville extends eqLogic {
         throw new Exception(__("Programmation d'envoi invalide : ", __FILE__) . $schedule);
       }
     }
+    $gust = trim($this->getConfiguration('alert_gust', ''));
+    if ($gust !== '' && (!is_numeric($gust) || $gust < 30 || $gust > 250)) {
+      throw new Exception(__('Seuil de rafales invalide (entre 30 et 250 km/h, vide pour désactiver)', __FILE__));
+    }
+    if ($this->getConfiguration('alert_vigilance') === '') $this->setConfiguration('alert_vigilance', 3);
     if ($this->getConfiguration('correction') === '') $this->setConfiguration('correction', 1);
     if ($this->getConfiguration('emoji') === '') $this->setConfiguration('emoji', 1);
     if ($this->getConfiguration('widget') === '') $this->setConfiguration('widget', 1);
@@ -312,6 +322,11 @@ class meteoville extends eqLogic {
     $this->checkAndUpdateCmd('bulletin', meteovilleEngine::bulletin($forecast, $nowKey, $opts + array('mode' => 'auto')));
     $this->checkAndUpdateCmd('bulletin_today', meteovilleEngine::bulletin($forecast, $nowKey, $opts + array('mode' => 'today')));
     $this->checkAndUpdateCmd('bulletin_tomorrow', meteovilleEngine::bulletin($forecast, $nowKey, $opts + array('mode' => 'tomorrow')));
+    try {
+      $this->checkAlerts($engine, $city, $forecast, $nowKey);
+    } catch (Exception $e) {
+      log::add(__CLASS__, 'warning', $this->getHumanName() . ' : alertes : ' . $e->getMessage());
+    }
     $this->checkAndUpdateCmd('updated', date('d/m/Y H:i'));
     $widget = meteovilleEngine::widgetData($forecast, $nowKey, 5, $ens, 15);
     $widget['city'] = $city['name'];
@@ -334,10 +349,102 @@ class meteoville extends eqLogic {
     return is_object($cmd) ? (string) $cmd->execCmd() : '';
   }
 
+  /* ---------- alerts ---------- */
+
+  /** Vigilance map, fetched at most every 25 minutes for all equipments; null without an API key. */
+  private function vigilanceMap($engine) {
+    $apiKey = trim(config::byKey('mf_apikey', __CLASS__, ''));
+    if ($apiKey === '') return null;
+    $cached = cache::byKey('meteoville::vigilance')->getValue(null);
+    if (is_array($cached) && isset($cached['at']) && time() - $cached['at'] < self::VIGILANCE_TTL) return $cached['map'];
+    $map = $engine->fetchVigilance($apiKey);
+    cache::set('meteoville::vigilance', array('at' => time(), 'map' => $map), self::VIGILANCE_TTL);
+    return $map;
+  }
+
+  private function departement($engine, $city) {
+    $key = 'meteoville::dep::' . $city['lat'] . ',' . $city['lon'];
+    $dep = cache::byKey($key)->getValue(null);
+    if ($dep === null) {
+      $dep = (string) $engine->departement($city);
+      cache::set($key, $dep, self::NEAREST_TTL);
+    }
+    return $dep === '' ? null : $dep;
+  }
+
+  /** Update the vigilance and alert commands, and send each new alert once to the message commands. */
+  private function checkAlerts($engine, $city, $forecast, $nowKey) {
+    $level = (int) $this->getConfiguration('alert_vigilance', 3);
+    $vig = array();
+    $dep = null;
+    $status = array();
+    if ($level > 0) {
+      $dep = $this->departement($engine, $city);
+      if ($dep === null) {
+        $status[] = __('Vigilance : uniquement en France métropolitaine', __FILE__);
+      } else {
+        try {
+          $map = $this->vigilanceMap($engine);
+          if ($map === null) {
+            $status[] = __('Vigilance : clé API Météo-France absente (configuration du plugin)', __FILE__);
+          } else {
+            $vig = meteovilleEngine::vigilanceFor($map, $dep, $forecast['utcOffset']);
+          }
+        } catch (Exception $e) {
+          $status[] = __('Vigilance indisponible : ', __FILE__) . $e->getMessage();
+          log::add(__CLASS__, 'warning', $this->getHumanName() . ' : vigilance indisponible : ' . $e->getMessage());
+        }
+      }
+    }
+    // vigilance in force today (1 = green)
+    $endOfDay = substr($nowKey, 0, 10) . 'T23:59';
+    $todayVig = array_values(array_filter($vig, function ($v) use ($nowKey, $endOfDay) {
+      return ($v['begin'] === null || $v['begin'] <= $endOfDay) && ($v['end'] === null || $v['end'] > $nowKey);
+    }));
+    $this->checkAndUpdateCmd('vigilance', $dep !== null && !$status ? ($todayVig ? $todayVig[0]['color'] : 1) : 0);
+    $this->checkAndUpdateCmd('vigilance_text', implode(', ', array_map(function ($v) {
+      return meteovilleEngine::VIGILANCE_COLORS[$v['color']] . ' ' . $v['name'];
+    }, $todayVig)));
+
+    $emoji = (bool) $this->getConfiguration('emoji', 1);
+    $alerts = meteovilleEngine::alerts($forecast, $nowKey, array(
+      'name' => $city['name'], 'dep' => $dep, 'vigilance' => $vig, 'vigilanceLevel' => $level,
+      'gust' => (float) $this->getConfiguration('alert_gust', 0), 'emoji' => $emoji,
+    ));
+    $this->checkAndUpdateCmd('alert', implode("\n", $alerts));
+    $this->setCache('alertStatus', implode("\n", $status));
+
+    $sent = $this->getCache('alertSent', array());
+    if (!is_array($sent)) $sent = array();
+    foreach ($sent as $k => $at) if (time() - $at > self::ALERT_MEMORY) unset($sent[$k]);
+    $new = array_diff_key($alerts, $sent);
+    if ($new && trim($this->getConfiguration('send_cmd', '')) !== '') {
+      $this->sendMessage(meteovilleEngine::alertMessage($city['name'], $new, $emoji), 'alerte');
+      foreach ($new as $k => $text) $sent[$k] = time();
+    }
+    $this->setCache('alertSent', $sent);
+  }
+
+  /** Alerts as they stand (refreshed first if older than 10 min), for the test button. */
+  public function alertPreview() {
+    if (time() - (int) $this->getCache('lastRefresh', 0) > self::FRESH_SECONDS) $this->refreshWeather();
+    $cmd = $this->getCmd('info', 'alert');
+    $text = is_object($cmd) ? (string) $cmd->execCmd() : '';
+    $out = $text !== '' ? meteovilleEngine::alertMessage($this->city()['name'], explode("\n", $text), (bool) $this->getConfiguration('emoji', 1))
+      : __('Aucune alerte en cours.', __FILE__);
+    $status = (string) $this->getCache('alertStatus', '');
+    return $status !== '' ? $out . "\n\n" . $status : $out;
+  }
+
   /** Send a bulletin to every configured message command; returns the names of the commands used. */
   public function sendBulletin($mode = null) {
     $text = $this->bulletinText($mode);
     if ($text === '') throw new Exception(__('Bulletin vide : vérifiez le log du plugin', __FILE__));
+    return $this->sendMessage($text, 'bulletin');
+  }
+
+  /** Send a text to every configured message command; returns the names of the commands used. */
+  private function sendMessage($text, $what) {
     $targets = array_filter(array_map('trim', explode('&&', $this->getConfiguration('send_cmd', ''))));
     if (!$targets) throw new Exception(__("Aucune commande d'envoi configurée (champ « Envoyer à »)", __FILE__));
     $title = $this->getConfiguration('send_title', '');
@@ -348,7 +455,7 @@ class meteoville extends eqLogic {
         log::add(__CLASS__, 'error', $this->getHumanName() . ' : commande d\'envoi introuvable : ' . $target);
         continue;
       }
-      log::add(__CLASS__, 'info', $this->getHumanName() . ' : envoi du bulletin vers ' . $cmd->getHumanName());
+      log::add(__CLASS__, 'info', $this->getHumanName() . ' : envoi ' . $what . ' vers ' . $cmd->getHumanName());
       $cmd->execCmd(array('title' => $title, 'message' => $text));
       $sent[] = $cmd->getHumanName();
     }

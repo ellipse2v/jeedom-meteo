@@ -40,6 +40,11 @@ try {
     ajax::success($eq->sendBulletin($mode));
   }
 
+  // Current alerts (vigilance and gusts), without sending them
+  if (init('action') == 'alerts') {
+    ajax::success($eq->alertPreview());
+  }
+
   throw new Exception(__('Aucune méthode correspondante à', __FILE__) . ' : ' . init('action'));
 } catch (Exception $e) {
   ajax::error(displayException($e), $e->getCode());

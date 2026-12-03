@@ -111,11 +111,18 @@ $('#bt_meteovilleSendNow').on('click', function () {
   })
 })
 
+$('#bt_meteovilleAlerts').on('click', function () {
+  meteovilleAjax('alerts', function (text) {
+    $('#pre_meteovilleAlerts').text(text).show()
+  })
+})
+
 // Called by the core after the equipment values are set: the city list depends on the country.
 function printEqLogic(_eqLogic) {
   var conf = _eqLogic.configuration || {}
   meteovilleFillCities(conf.country || '', conf.city || null)
   $('#pre_meteovilleBulletin').hide().text('')
+  $('#pre_meteovilleAlerts').hide().text('')
 }
 
 function addCmdToTable(_cmd) {

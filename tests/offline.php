@@ -159,6 +159,39 @@ $evening = meteovilleEngine::bulletin($fc, '2026-12-02T20:00', array_merge($opts
 echo "\n----- bulletin auto, 20h, sans emoji -----\n$evening\n\n";
 check('old measurement left out', strpos(meteovilleEngine::bulletin($fc, '2026-12-02T16:00', $opts), 'Mesuré à') === false);
 check('recent measurement shown', strpos(meteovilleEngine::bulletin($fc, '2026-12-02T06:00', $opts), 'Mesuré à Saint-Maur (ST-MAUR) : 5° à 4h') !== false);
+// Alerts: vigilance map (UTC times) and gusts above a threshold
+$item = function ($ph, $color, $spans) {
+  $t = array();
+  foreach ($spans as $sp) $t[] = array('begin_time' => $sp[0], 'end_time' => $sp[1], 'color_id' => $sp[2]);
+  return array('phenomenon_id' => (string) $ph, 'phenomenon_max_color_id' => $color, 'timelaps_items' => $t);
+};
+$map = array('product' => array('periods' => array(
+  array('echeance' => 'J', 'timelaps' => array('domain_ids' => array(
+    array('domain_id' => '75', 'max_color_id' => 4, 'phenomenon_items' => array($item(1, 4, array(array('2026-12-02T00:00:00Z', '2026-12-02T23:00:00Z', 4))))),
+    array('domain_id' => '94', 'max_color_id' => 3, 'phenomenon_items' => array(
+      $item(1, 3, array(array('2026-12-01T23:00:00Z', '2026-12-02T12:00:00Z', 2), array('2026-12-02T12:00:00Z', '2026-12-02T23:00:00Z', 3))),
+      $item(3, 2, array(array('2026-12-02T14:00:00Z', '2026-12-02T18:00:00Z', 2))),
+      $item(6, 1, array()),
+    )),
+  ))),
+  array('echeance' => 'J1', 'timelaps' => array('domain_ids' => array(
+    array('domain_id' => '94', 'max_color_id' => 3, 'phenomenon_items' => array(
+      $item(1, 3, array(array('2026-12-02T23:00:00Z', '2026-12-03T05:00:00Z', 3), array('2026-12-03T05:00:00Z', '2026-12-03T23:00:00Z', 1))),
+    )),
+  ))),
+)));
+$vig = meteovilleEngine::vigilanceFor($map, '94', 3600);
+check('vigilance: 2 phenomena for 94, orange first', count($vig) === 2 && $vig[0]['phenomenon'] === 1 && $vig[0]['color'] === 3);
+check('vigilance: today and tomorrow merged, local times', $vig[0]['begin'] === '2026-12-02T13:00' && $vig[0]['end'] === '2026-12-03T06:00');
+$al = meteovilleEngine::alerts($fc, $nowKey, array('name' => 'Saint-Maur', 'dep' => '94', 'vigilance' => $vig, 'vigilanceLevel' => 3, 'gust' => 50));
+echo "\n----- alertes -----\n" . meteovilleEngine::alertMessage('Saint-Maur', $al) . "\n\n";
+check('alerts: orange wind only (yellow storms below the level)', isset($al['vig:1:3:2026-12-02']) && !isset($al['vig:3:2:2026-12-02']));
+check('alerts: vigilance text', strpos($al['vig:1:3:2026-12-02'], "Vigilance orange vent violent (94), du mercredi 2 à 13h au jeudi 3 à 6h") !== false);
+check('alerts: gusts 55 km/h this afternoon', isset($al['gust:2026-12-02']) && strpos($al['gust:2026-12-02'], 'Rafales jusqu’à 55 km/h aujourd\'hui vers 14h (au-dessus de 50 km/h de 14h à 17h)') !== false);
+check('alerts: nothing below thresholds', meteovilleEngine::alerts($fc, $nowKey, array('vigilance' => $vig, 'vigilanceLevel' => 4, 'gust' => 80)) === array());
+check('alerts: yellow level includes storms', count(meteovilleEngine::alerts($fc, $nowKey, array('vigilance' => $vig, 'vigilanceLevel' => 2))) === 2);
+check('alerts: finished vigilance ignored', meteovilleEngine::alerts($fc, '2026-12-03T07:00', array('vigilance' => $vig, 'vigilanceLevel' => 3)) === array());
+
 $wd = meteovilleEngine::widgetData($fc, $nowKey, 5);
 check('widget: 24 hours from now', count($wd['hours']) === 24 && $wd['hours'][0]['h'] === 10);
 check('widget: days available (3 in fixture)', count($wd['days']) === 3 && $wd['days'][1]['label'] === 'Demain' && $wd['days'][2]['label'] === 'Ven 4');

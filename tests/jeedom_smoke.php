@@ -38,6 +38,8 @@ $eq->setConfiguration('country', $countryId);
 $eq->setConfiguration('city', $cityId);
 $eq->setConfiguration('city_name', $preset['name']);
 $eq->setConfiguration('model', 'auto');
+// low gust threshold to see an alert, only when nothing can be sent
+if (trim($eq->getConfiguration('send_cmd', '')) === '') $eq->setConfiguration('alert_gust', 30);
 $t0 = microtime(true);
 $eq->save(); // postSave refreshes
 printf("Equipement %s (id %d) sauvegardé et rafraîchi en %.1f s\n\n", $eq->getHumanName(), $eq->getId(), microtime(true) - $t0);
@@ -48,3 +50,4 @@ foreach ($eq->getCmd() as $cmd) {
 }
 echo "\n" . $eq->getCmd('info', 'bulletin')->execCmd() . "\n";
 echo "\n--- Bulletin demain ---\n" . $eq->getCmd('info', 'bulletin_tomorrow')->execCmd() . "\n";
+echo "\n--- Alertes (envoyées : " . (trim($eq->getConfiguration('send_cmd', '')) === '' ? 'non, aucune commande' : 'oui') . ") ---\n" . $eq->alertPreview() . "\n";

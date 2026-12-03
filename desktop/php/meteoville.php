@@ -273,6 +273,48 @@ $eqLogics = eqLogic::byType($plugin->getId());
                   <pre id="pre_meteovilleBulletin" style="display:none;white-space:pre-wrap;"></pre>
                 </div>
               </div>
+
+              <legend><i class="fas fa-exclamation-triangle"></i> {{Alertes}}</legend>
+              <div class="form-group">
+                <div class="col-sm-10 col-sm-offset-1">
+                  <p class="help-block">{{Envoyées une seule fois par épisode, dès qu'elles apparaissent (vérification toutes les 30 minutes), aux commandes « Envoyer à » ci-dessus.}}</p>
+                </div>
+              </div>
+              <div class="form-group">
+                <label class="col-sm-4 control-label">{{Vigilance Météo-France}}
+                  <sup><i class="fas fa-question-circle tooltips" title="{{Vigilance du département de la ville (vent, orages, pluie, neige, canicule…). Demande la clé API Météo-France dans la configuration du plugin.}}"></i></sup>
+                </label>
+                <div class="col-sm-6">
+                  <select class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="alert_vigilance">
+                    <option value="3">{{Orange et rouge}}</option>
+                    <option value="2">{{Jaune, orange et rouge}}</option>
+                    <option value="4">{{Rouge seulement}}</option>
+                    <option value="0">{{Désactivée}}</option>
+                  </select>
+                </div>
+              </div>
+              <div class="form-group">
+                <label class="col-sm-4 control-label">{{Rafales prévues}}
+                  <sup><i class="fas fa-question-circle tooltips" title="{{Alerte si les rafales prévues dans les 48 prochaines heures atteignent ce seuil. Vide : désactivé.}}"></i></sup>
+                </label>
+                <div class="col-sm-6">
+                  <div class="input-group">
+                    <input type="number" min="30" max="250" step="5" class="eqLogicAttr form-control roundedLeft" data-l1key="configuration" data-l2key="alert_gust" placeholder="80">
+                    <span class="input-group-addon roundedRight">km/h</span>
+                  </div>
+                </div>
+              </div>
+              <div class="form-group">
+                <label class="col-sm-4 control-label">{{Test}}</label>
+                <div class="col-sm-6">
+                  <a class="btn btn-default" id="bt_meteovilleAlerts"><i class="fas fa-eye"></i> {{Voir les alertes en cours}}</a>
+                </div>
+              </div>
+              <div class="form-group">
+                <div class="col-sm-10 col-sm-offset-1">
+                  <pre id="pre_meteovilleAlerts" style="display:none;white-space:pre-wrap;"></pre>
+                </div>
+              </div>
             </div>
           </fieldset>
         </form>

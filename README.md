@@ -5,7 +5,8 @@ Jeedom plugin (id `meteoville`) that brings the logic of the static weather site
 forecast (Météo-France AROME/ARPEGE by default, model selectable, `best_match` fills the gaps),
 temperature correction from a nearby weather station (Météo-France on data.gouv.fr, Veðurstofa
 Íslands), info commands and a French text bulletin that can be sent on a schedule to Telegram or any
-message command. The user documentation is in French: [docs/fr_FR/index.md](docs/fr_FR/index.md).
+message command, and storm alerts (Météo-France vigilance of the département with a free API key,
+forecast gusts above a threshold) sent once per episode. The user documentation is in French: [docs/fr_FR/index.md](docs/fr_FR/index.md).
 
 ![Widget on a design](docs/images/widget-design.png)
 
@@ -54,7 +55,8 @@ By hand: copy (or clone) this folder to `plugins/meteoville` on the Jeedom, then
 folder name must be `meteoville`.
 
 The Jeedom needs access to `api.open-meteo.com`, `ensemble-api.open-meteo.com`, `www.data.gouv.fr`,
-`tabular-api.data.gouv.fr`, `geo.api.gouv.fr` and `api.vedur.is`.
+`tabular-api.data.gouv.fr`, `geo.api.gouv.fr`, `api.vedur.is` and, for the vigilance,
+`public-api.meteofrance.fr`.
 
 ## License
 

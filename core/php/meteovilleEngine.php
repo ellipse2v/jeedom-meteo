@@ -23,6 +23,14 @@ class meteovilleEngine {
   const TABULAR = 'https://tabular-api.data.gouv.fr/api/resources';
   const GEO_API = 'https://geo.api.gouv.fr/communes';
   const IMO_API = 'https://api.vedur.is/weather';
+  // Météo-France vigilance map (portail-api.meteofrance.fr, free key sent in the "apikey" header)
+  const VIGILANCE_URL = 'https://public-api.meteofrance.fr/public/DPVigilance/v1/cartevigilance/encours';
+  const VIGILANCE_PHENOMENA = array(
+    1 => 'vent violent', 2 => 'pluie-inondation', 3 => 'orages', 4 => 'crues', 5 => 'neige-verglas',
+    6 => 'canicule', 7 => 'grand froid', 8 => 'avalanches', 9 => 'vagues-submersion',
+  );
+  const VIGILANCE_COLORS = array(1 => 'verte', 2 => 'jaune', 3 => 'orange', 4 => 'rouge');
+  const VIGILANCE_EMOJI = array(1 => '🟢', 2 => '🟡', 3 => '🟠', 4 => '🔴');
   const MAX_DISTANCE_KM = 25;
   const MAX_CORRECTION = 5;
   const USER_AGENT = 'jeedom-meteoville/1.0';
@@ -98,12 +106,12 @@ class meteovilleEngine {
     $this->http = $http ?: array(__CLASS__, 'httpGetJson');
   }
 
-  public static function httpGetJson($url) {
+  public static function httpGetJson($url, $headers = array()) {
     $ch = curl_init($url);
     curl_setopt_array($ch, array(
       CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_TIMEOUT => 30,
       CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_USERAGENT => self::USER_AGENT,
-      CURLOPT_HTTPHEADER => array('Accept: application/json'),
+      CURLOPT_HTTPHEADER => array_merge(array('Accept: application/json'), $headers),
     ));
     $body = curl_exec($ch);
     $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
@@ -120,8 +128,8 @@ class meteovilleEngine {
     return $json;
   }
 
-  private function get($url) {
-    return call_user_func($this->http, $url);
+  private function get($url, $headers = array()) {
+    return $headers ? call_user_func($this->http, $url, $headers) : call_user_func($this->http, $url);
   }
 
   private static function query($params) {
@@ -820,6 +828,149 @@ class meteovilleEngine {
    * $opts: name (city), station (loadStation() result or null), corrected (bool), emoji (bool),
    *        mode: 'auto' (rest of today, then tomorrow), 'today', 'tomorrow'.
    */
+  /* ---------- alerts: forecast gusts and Météo-France vigilance ---------- */
+
+  /** Code of the French département of a position (null outside France). */
+  public function departement($city) {
+    if (self::providerFor($city) !== 'meteofrance') return null;
+    $communes = $this->get(self::GEO_API . '?lat=' . $city['lat'] . '&lon=' . $city['lon'] . '&fields=codeDepartement&format=json');
+    return isset($communes[0]['codeDepartement']) ? $communes[0]['codeDepartement'] : null;
+  }
+
+  /** Current vigilance map (today and tomorrow, every département). */
+  public function fetchVigilance($apiKey) {
+    return $this->get(self::VIGILANCE_URL, array('apikey: ' . $apiKey));
+  }
+
+  private static function utcIsoToKey($iso) {
+    return preg_match('/^(\d{4}-\d{2}-\d{2}T\d{2})/', (string) $iso, $m) ? $m[1] . ':00' : null;
+  }
+
+  /**
+   * Phenomena of a département at yellow or above, from the vigilance map:
+   * list of [phenomenon id, name, color id, begin and end of that color in local time].
+   * The same phenomenon in today's and tomorrow's map is merged when the periods touch.
+   */
+  public static function vigilanceFor($map, $dep, $utcOffset) {
+    $out = array();
+    $periods = isset($map['product']['periods']) ? $map['product']['periods'] : array();
+    foreach ($periods as $period) {
+      $domains = isset($period['timelaps']['domain_ids']) ? $period['timelaps']['domain_ids'] : array();
+      foreach ($domains as $domain) {
+        // "94", or "9410" for the coast of a département (waves)
+        $id = isset($domain['domain_id']) ? (string) $domain['domain_id'] : '';
+        if ($id !== (string) $dep && $id !== $dep . '10') continue;
+        foreach ((isset($domain['phenomenon_items']) ? $domain['phenomenon_items'] : array()) as $item) {
+          $ph = (int) $item['phenomenon_id'];
+          $color = (int) $item['phenomenon_max_color_id'];
+          if ($color < 2 || !isset(self::VIGILANCE_PHENOMENA[$ph])) continue;
+          $begin = $end = null;
+          foreach ((isset($item['timelaps_items']) ? $item['timelaps_items'] : array()) as $t) {
+            if ((int) $t['color_id'] !== $color) continue;
+            $b = self::utcIsoToKey($t['begin_time']);
+            $e = self::utcIsoToKey($t['end_time']);
+            if ($b && ($begin === null || $b < $begin)) $begin = $b;
+            if ($e && ($end === null || $e > $end)) $end = $e;
+          }
+          $entry = array(
+            'phenomenon' => $ph, 'name' => self::VIGILANCE_PHENOMENA[$ph], 'color' => $color,
+            'begin' => $begin ? self::utcToLocal($begin, $utcOffset) : null,
+            'end' => $end ? self::utcToLocal($end, $utcOffset) : null,
+          );
+          $merged = false;
+          foreach ($out as &$o) {
+            if ($o['phenomenon'] !== $ph || $o['color'] !== $color) continue;
+            if ($o['end'] !== null && $entry['begin'] !== null && $entry['begin'] > $o['end']) continue;
+            if ($entry['end'] !== null && ($o['end'] === null || $entry['end'] > $o['end'])) $o['end'] = $entry['end'];
+            if ($entry['begin'] !== null && ($o['begin'] === null || $entry['begin'] < $o['begin'])) $o['begin'] = $entry['begin'];
+            $merged = true;
+          }
+          unset($o);
+          if (!$merged) $out[] = $entry;
+        }
+      }
+    }
+    usort($out, function ($a, $b) { return $b['color'] - $a['color'] ?: $a['phenomenon'] - $b['phenomenon']; });
+    return $out;
+  }
+
+  /** Days of the next $hours hours where forecast gusts reach $threshold: date, peak, hour of the peak, first and last hour. */
+  public static function gustAlerts($forecast, $nowKey, $threshold, $hours = 48) {
+    $h = $forecast['hourly'];
+    $out = array();
+    foreach ($h['time'] as $i => $t) {
+      if ($t < $nowKey) continue;
+      if (self::hoursBetween($nowKey, $t) >= $hours) break;
+      $g = $h['wind_gusts_10m'][$i];
+      if ($g === null || $g < $threshold) continue;
+      $d = substr($t, 0, 10);
+      if (!isset($out[$d])) $out[$d] = array('date' => $d, 'peak' => $g, 'peakAt' => $t, 'from' => $t, 'to' => $t);
+      if ($g > $out[$d]['peak']) {
+        $out[$d]['peak'] = $g;
+        $out[$d]['peakAt'] = $t;
+      }
+      $out[$d]['to'] = $t;
+    }
+    return array_values($out);
+  }
+
+  private static function dayWord($date, $today) {
+    if ($date === $today) return "aujourd'hui";
+    if ($date === self::nextDay($today)) return 'demain ' . self::frDate($date, false);
+    return self::frDate($date, false);
+  }
+
+  private static function span($begin, $end, $today) {
+    if ($begin === null || $end === null) return '';
+    $b = (int) substr($begin, 11, 2) . 'h';
+    $e = (int) substr($end, 11, 2) . 'h';
+    $bd = substr($begin, 0, 10);
+    $ed = substr($end, 0, 10);
+    // the vigilance map ends a period at midnight of the next day
+    if (substr($end, 11, 2) === '00' && $ed > $bd) {
+      $ed = $bd;
+      $e = 'minuit';
+      if (substr($begin, 11, 2) === '00') return self::dayWord($bd, $today);
+    }
+    if ($bd === $ed) return self::dayWord($bd, $today) . ' de ' . $b . ' à ' . $e;
+    return 'du ' . self::frDate($bd, false) . ' à ' . $b . ' au ' . self::frDate($ed, false) . ' à ' . $e;
+  }
+
+  /**
+   * Alerts to send, as key => text. A key names one episode (day, phenomenon, color) so the caller
+   * sends each one once. $opts: name, gust (threshold in km/h, 0 = off), vigilance (from vigilanceFor),
+   * vigilanceLevel (minimum color id, 0 = off), dep, emoji.
+   */
+  public static function alerts($forecast, $nowKey, $opts) {
+    $emoji = !isset($opts['emoji']) || $opts['emoji'];
+    $today = substr($nowKey, 0, 10);
+    $out = array();
+    $level = isset($opts['vigilanceLevel']) ? (int) $opts['vigilanceLevel'] : 0;
+    if ($level > 0 && !empty($opts['vigilance'])) {
+      foreach ($opts['vigilance'] as $v) {
+        if ($v['color'] < $level || ($v['end'] !== null && $v['end'] <= $nowKey)) continue;
+        $key = 'vig:' . $v['phenomenon'] . ':' . $v['color'] . ':' . substr($v['begin'] ?: $nowKey, 0, 10);
+        $span = self::span($v['begin'], $v['end'], $today);
+        $out[$key] = ($emoji ? self::VIGILANCE_EMOJI[$v['color']] . ' ' : '') . 'Vigilance ' . self::VIGILANCE_COLORS[$v['color']]
+          . ' ' . $v['name'] . (isset($opts['dep']) ? ' (' . $opts['dep'] . ')' : '') . ($span !== '' ? ', ' . $span : '') . '.';
+      }
+    }
+    $threshold = isset($opts['gust']) ? (float) $opts['gust'] : 0;
+    if ($threshold > 0) {
+      foreach (self::gustAlerts($forecast, $nowKey, $threshold) as $g) {
+        $out['gust:' . $g['date']] = ($emoji ? '💨 ' : '') . 'Rafales jusqu’à ' . (int) round($g['peak']) . ' km/h ' . self::dayWord($g['date'], $today)
+          . ' vers ' . (int) substr($g['peakAt'], 11, 2) . 'h'
+          . ($g['from'] !== $g['to'] ? ' (au-dessus de ' . (int) round($threshold) . ' km/h de ' . (int) substr($g['from'], 11, 2) . 'h à ' . (int) substr($g['to'], 11, 2) . 'h)' : '') . '.';
+      }
+    }
+    return $out;
+  }
+
+  /** Message for a set of alert texts. */
+  public static function alertMessage($name, $texts, $emoji = true) {
+    return ($emoji ? '⚠️ ' : '') . 'Alerte météo ' . $name . "\n" . implode("\n", $texts);
+  }
+
   public static function bulletin($forecast, $nowKey, $opts) {
     $emoji = !isset($opts['emoji']) || $opts['emoji'];
     $mode = isset($opts['mode']) ? $opts['mode'] : 'auto';

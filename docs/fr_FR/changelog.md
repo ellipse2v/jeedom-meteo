@@ -2,6 +2,7 @@
 
 ## 1.3 (2026-12-03)
 
+- Alertes : vigilance Météo-France du département (clé API gratuite) et rafales prévues au-dessus d'un seuil, envoyées une fois par épisode vers Telegram ; commandes « Vigilance Météo-France », « Vigilance (texte) » et « Alertes ».
 - Le bulletin ne cite plus la dernière mesure de la station si elle a plus de 3 heures.
 
 ## 1.2 (2026-12-02)

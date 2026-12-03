@@ -9,7 +9,8 @@ Prévisions météo par ville pour Jeedom, avec la même logique que le site
 - correction des températures par une station de mesure proche : l'erreur moyenne du modèle à la
   station sur les 3 derniers jours est retirée des prévisions (au plus 5 °C) ;
 - commandes info (température, ressenti, conditions, min/max du jour et du lendemain, pluie, vent…) ;
-- bulletin texte en français, envoyable à heure fixe vers Telegram ou toute commande de type message.
+- bulletin texte en français, envoyable à heure fixe vers Telegram ou toute commande de type message ;
+- alertes tempête : vigilance Météo-France du département et rafales prévues au-dessus d'un seuil.
 
 ## Installation
 
@@ -91,6 +92,9 @@ Sur un design avec le style personnalisé `jd-meteo-*`, en carte complète puis 
 | Station, Température mesurée, Heure de la mesure | | Dernière mesure de la station |
 | Correction appliquée | numérique, °C | Décalage appliqué au modèle principal (0 si pas de correction) |
 | Modèle | texte | Modèle principal |
+| Vigilance Météo-France | numérique | Couleur la plus forte en cours aujourd'hui dans le département : 1 verte, 2 jaune, 3 orange, 4 rouge (0 : pas de donnée) |
+| Vigilance (texte) | texte | Par exemple « orange vent violent, jaune orages » ; vide si tout est vert |
+| Alertes | texte | Alertes en cours (vigilance au niveau choisi, rafales au-dessus du seuil), une par ligne |
 | Bulletin | texte | Reste de la journée puis demain ; demain seulement après 18 h |
 | Bulletin aujourd'hui, Bulletin demain | texte | |
 | Mise à jour | texte | Date de la dernière mise à jour |
@@ -159,6 +163,46 @@ Variante sur événement (alerte pluie) : scénario déclenché par
 Les noms entre crochets sont ceux de votre installation : utilisez le bouton de sélection de commande
 de l'éditeur de scénario plutôt que de les taper.
 
+## Alertes tempête et vigilance Météo-France
+
+Le plugin peut envoyer une alerte, en plus du bulletin, aux mêmes commandes **Envoyer à** :
+
+- **Vigilance Météo-France** du département de la ville (vent violent, orages, pluie-inondation,
+  neige-verglas, canicule, grand froid, crues, avalanches, vagues-submersion), pour aujourd'hui et
+  demain, à partir du niveau choisi (orange par défaut) ;
+- **Rafales prévues** : si les rafales prévues dans les 48 prochaines heures atteignent le seuil
+  choisi (par exemple 80 km/h). Fonctionne partout, sans clé.
+
+La situation est vérifiée toutes les 30 minutes. Chaque épisode n'est envoyé qu'une fois : un
+passage de jaune à orange, un nouveau phénomène ou un nouveau jour de rafales donne une nouvelle
+alerte. Exemple :
+
+```
+⚠️ Alerte météo Saint-Maur-des-Fossés
+🟠 Vigilance orange vent violent (94), du mercredi 2 à 13h au jeudi 3 à 6h.
+💨 Rafales jusqu’à 95 km/h aujourd'hui vers 14h (au-dessus de 80 km/h de 12h à 17h).
+```
+
+### Obtenir la clé API Météo-France (gratuite)
+
+1. Créez un compte sur [portail-api.meteofrance.fr](https://portail-api.meteofrance.fr/).
+2. Dans *API*, choisissez **Données Publiques Vigilance** et cliquez sur *Souscrire*.
+3. Générez un jeton de type **API Key** (et non OAuth2) pour cette API, avec la durée de validité la
+   plus longue proposée, puis copiez la clé.
+4. Dans Jeedom : *Plugins → Gestion des plugins → Météo Ville*, champ **Clé API Météo-France**,
+   sauvegardez.
+
+Les intitulés du portail peuvent changer. La clé expire à la date choisie : à ce moment, le log
+indique « vigilance indisponible » et il faut en générer une nouvelle.
+
+Dans l'équipement, section *Alertes* : choisissez le niveau de vigilance et, si vous le souhaitez,
+un seuil de rafales, puis sauvegardez. **Voir les alertes en cours** affiche ce qui serait envoyé
+(rien n'est envoyé) et signale une clé absente ou une vigilance indisponible. La vigilance ne
+concerne que la France métropolitaine.
+
+Pour une autre action qu'un message (allumer une lampe, fermer les volets…), déclenchez un scénario
+sur la commande `Vigilance Météo-France` (par exemple `>= 3`) ou `Rafales max demain`.
+
 ## Ajouter des villes à la liste
 
 La liste vient de `core/config/cities.json`, le même fichier que le site (même format, documenté dans
@@ -169,7 +213,8 @@ le README du site). Une mise à jour du plugin écrase ce fichier : pour une vil
 
 Le log `meteoville` (niveau *Debug* dans *Configuration du plugin → Logs*) indique la station utilisée,
 l'erreur de chaque modèle et les appels en échec. Jeedom doit pouvoir joindre `api.open-meteo.com`,
-`www.data.gouv.fr`, `tabular-api.data.gouv.fr`, `geo.api.gouv.fr` et `api.vedur.is`.
+`www.data.gouv.fr`, `tabular-api.data.gouv.fr`, `geo.api.gouv.fr`, `api.vedur.is` et, pour la
+vigilance, `public-api.meteofrance.fr`.
 
 ## Sources et licences des données
 
@@ -177,6 +222,7 @@ l'erreur de chaque modèle et les appels en échec. Jeedom doit pouvoir joindre 
 - Mesures France : Météo-France, « Données climatologiques de base horaires » sur
   [meteo.data.gouv.fr](https://meteo.data.gouv.fr/), Licence Ouverte 2.0.
 - Mesures Islande : [Veðurstofa Íslands](https://www.vedur.is/).
+- Vigilance : Météo-France, API « Données Publiques Vigilance » ([portail-api.meteofrance.fr](https://portail-api.meteofrance.fr/)).
 
 ## Licence
 
