@@ -218,13 +218,15 @@ class meteovilleEngine {
   }
 
   /** $city: lat, lon, elevation?, models {shortRange, fallback}. */
-  public function fetchForecast($city, $days = 3) {
+  /** $pastDays: hours before today are also returned (for the past 24 h rain). */
+  public function fetchForecast($city, $days = 3, $pastDays = 0) {
     $models = array_values(array_unique(array($city['models']['shortRange'], $city['models']['fallback'])));
     $url = self::FORECAST_URL . '?' . self::query(array(
       'latitude' => $city['lat'], 'longitude' => $city['lon'],
       'elevation' => isset($city['elevation']) ? $city['elevation'] : null,
       'hourly' => self::HOURLY, 'daily' => self::DAILY, 'models' => $models,
       'timezone' => 'auto', 'forecast_days' => $days, 'wind_speed_unit' => 'kmh',
+      'past_days' => $pastDays ? $pastDays : null,
     ));
     $raw = $this->get($url);
     if (!isset($raw['hourly']['time'], $raw['daily']['time'])) throw new Exception('Open-Meteo : réponse incomplète');
@@ -902,6 +904,8 @@ class meteovilleEngine {
       'gust' => self::round0($h['wind_gusts_10m'][$i]),
       'precipitation' => $h['precipitation'][$i],
       'precip_prob' => $h['precipitation_probability'][$i],
+      'rain_next_hour' => self::rainNextHour($forecast, $i),
+      'rain_past_24h' => self::rainPast24h($forecast, $i),
       'model_now' => isset($h['source'][$i]) ? self::modelName($h['source'][$i]) : '',
     );
     foreach (array('today' => $today, 'tomorrow' => $tomorrow) as $prefix => $date) {
@@ -921,6 +925,28 @@ class meteovilleEngine {
       }
     }
     return $out;
+  }
+
+  /**
+   * Open-Meteo hourly precipitation at time T is the sum over the hour before T, so the hour to
+   * come is at index $i + 1 and the last 24 hours are indexes $i - 23 to $i (the forecast must be
+   * fetched with past_days = 1). Null when the hours are not in the forecast.
+   */
+  public static function rainNextHour($forecast, $i) {
+    $p = $forecast['hourly']['precipitation'];
+    if ($i === null || !isset($p[$i + 1]) || !is_numeric($p[$i + 1])) return null;
+    return round((float) $p[$i + 1], 1);
+  }
+
+  public static function rainPast24h($forecast, $i) {
+    $p = $forecast['hourly']['precipitation'];
+    if ($i === null || $i < 23) return null;
+    $sum = 0.0;
+    for ($k = $i - 23; $k <= $i; $k++) {
+      if (!isset($p[$k]) || !is_numeric($p[$k])) return null;
+      $sum += (float) $p[$k];
+    }
+    return round($sum, 1);
   }
 
   // ---------- bulletin ----------

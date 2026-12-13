@@ -44,6 +44,8 @@ class meteoville extends eqLogic {
     'gust' => array('Rafales', 'info', 'numeric', 'km/h', 0, ''),
     'precipitation' => array('Pluie (heure)', 'info', 'numeric', 'mm', 0, ''),
     'precip_prob' => array('Probabilité de pluie', 'info', 'numeric', '%', 1, ''),
+    'rain_next_hour' => array('Pluie heure suivante', 'info', 'numeric', 'mm', 0, ''),
+    'rain_past_24h' => array('Pluie 24 h passées', 'info', 'numeric', 'mm', 0, ''),
     'today_tmin' => array('Min aujourd’hui', 'info', 'numeric', '°C', 1, 'WEATHER_TEMPERATURE_MIN'),
     'today_tmax' => array('Max aujourd’hui', 'info', 'numeric', '°C', 1, 'WEATHER_TEMPERATURE_MAX'),
     'today_rain' => array('Pluie aujourd’hui', 'info', 'numeric', 'mm', 0, ''),
@@ -194,7 +196,7 @@ class meteoville extends eqLogic {
         $cmd->setIsVisible($visible);
         $cmd->setOrder($order);
         if ($generic !== '') $cmd->setGeneric_type($generic);
-        if ($type === 'info' && $subType === 'numeric' && $unit === '°C') $cmd->setIsHistorized(1);
+        if ($type === 'info' && $subType === 'numeric' && ($unit === '°C' || strpos($logicalId, 'rain_') === 0)) $cmd->setIsHistorized(1);
       }
       // the core strips ' from names: older versions created "Min aujourdhui"
       if ($cmd->getName() === str_replace('’', '', $name)) $cmd->setName($name);
@@ -414,7 +416,7 @@ class meteoville extends eqLogic {
     $city = $this->city();
     $engine = $this->engine();
     log::add(__CLASS__, 'debug', $this->getHumanName() . ' : prévisions ' . $city['name'] . ' (' . $city['lat'] . ', ' . $city['lon'] . ') modèle ' . $city['models']['shortRange']);
-    $forecast = $engine->fetchForecast($city, 15); // 15 days for the widget trend
+    $forecast = $engine->fetchForecast($city, 15, 1); // 15 days for the widget trend, yesterday for the past 24 h rain
     $ens = null;
     try {
       $ens = $engine->fetchEnsemble($city, 15);
