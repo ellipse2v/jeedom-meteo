@@ -25,6 +25,14 @@ forecast gusts above a threshold) sent once per episode. The user documentation 
 | `tests/live.php` | Calls the real services and prints the commands and the bulletin. |
 | `tests/jeedom_smoke.php` | Inside a test Jeedom: enables the plugin, creates one city equipment, refreshes it and prints its commands (sends nothing). |
 
+## Alexa skill
+
+`alexa-skill/` holds a private Alexa-hosted skill, « Ma météo » (ASK layout: `skill-package/`, `lambda/`). It calls the
+read-only endpoint `core/php/jeeMeteovilleSkill.php?apikey=...` (data built by `meteovilleEngine::skillData`), reads
+the bulletin and renders an APL card on Echo Show. `lambda/config.js` holds the endpoint URL with the plugin API key and
+is not committed. Tests: `cd alexa-skill/lambda && node --test test/*.test.js`. Setup steps (French):
+[docs/fr_FR/index.md](docs/fr_FR/index.md#skill-alexa--ma-météo-).
+
 ## Tests
 
 ```bash
