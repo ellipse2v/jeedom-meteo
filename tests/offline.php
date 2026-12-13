@@ -269,10 +269,6 @@ check('alerts: finished vigilance ignored', meteovilleEngine::alerts($fc, '2026-
 $wd = meteovilleEngine::widgetData($fc, $nowKey, 5);
 check('widget: 24 hours from now', count($wd['hours']) === 24 && $wd['hours'][0]['h'] === 10);
 check('widget: days available (3 in fixture)', count($wd['days']) === 3 && $wd['days'][1]['label'] === 'Demain' && $wd['days'][2]['label'] === 'Ven 4');
-$sk = meteovilleEngine::skillData($wd + array('city' => 'Testville', 'updated' => '10:05'), "📍 Testville\n🌧️ Pluie faible, 8,5°\n\nVent 20 km/h", 'Demain : soleil');
-check('skill: card data', $sk['city'] === 'Testville' && count($sk['hours']) === 8 && count($sk['days']) === 3 && $sk['days'][1]['label'] === 'Demain' && $sk['now']['t'] !== '');
-check('skill: speech without emoji nor line breaks', $sk['speech']['today'] === 'Testville. Pluie faible, 8,5°. Vent 20 km/h' && $sk['speech']['tomorrow'] === 'Demain : soleil');
-check('skill: no data without forecast', meteovilleEngine::skillData(null, '', '') === null);
 $late = meteovilleEngine::bulletin($fc, '2026-12-02T17:00', $opts + array('mode' => 'today'));
 check('today bulletin keeps the morning at 17h', strpos($late, 'Matin') !== false && strpos($late, 'Midi') !== false);
 $late = meteovilleEngine::bulletin($fc, '2026-12-02T17:00', $opts + array('mode' => 'auto'));

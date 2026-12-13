@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.7 (2026-12-13)
+
+- La skill Alexa « Ma météo » quitte le plugin : elle est maintenant dans le dépôt du site (ellipse2v/meteo) et calcule la météo elle-même. Le point d'accès `core/php/jeeMeteovilleSkill.php` et la section « Skill Alexa » de la configuration sont supprimés : si vous aviez publié ce chemin sur Internet (nginx), retirez-le.
+
 ## 1.6 (2026-12-13)
 
 - Skill Alexa « Ma météo » (dossier `alexa-skill/`) : « Alexa, ouvre ma météo » lit le bulletin du jour et affiche une carte sur Echo Show (maintenant, heures, jours) ; « … pour demain » pour le lendemain. Point d'accès en lecture seule `core/php/jeeMeteovilleSkill.php` protégé par la clé API du plugin ; ville et adresse dans la configuration du plugin.

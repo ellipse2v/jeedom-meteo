@@ -16,28 +16,6 @@ if (!isConnect()) {
         <input class="configKey form-control" data-l1key="mf_apikey" type="password" autocomplete="off" placeholder="{{Vide : pas de vigilance}}">
       </div>
     </div>
-    <legend><i class="fas fa-microphone"></i> {{Skill Alexa « Ma météo »}}</legend>
-    <div class="form-group">
-      <label class="col-sm-4 control-label">{{Ville lue par la skill}}</label>
-      <div class="col-sm-6">
-        <select class="configKey form-control" data-l1key="skill_eq">
-          <option value="">{{Premier équipement actif}}</option>
-          <?php
-          foreach (eqLogic::byType('meteoville') as $eq) {
-            echo '<option value="' . $eq->getId() . '">' . $eq->getHumanName() . '</option>';
-          }
-          ?>
-        </select>
-      </div>
-    </div>
-    <div class="form-group">
-      <label class="col-sm-4 control-label">{{Adresse à mettre dans la skill}}
-        <sup><i class="fas fa-question-circle tooltips" title="{{À copier dans lambda/config.js de la skill (dossier alexa-skill du dépôt). Elle contient la clé API du plugin : ne la partagez pas.}}"></i></sup>
-      </label>
-      <div class="col-sm-6">
-        <input class="form-control" readonly onclick="this.select()" value="<?php echo network::getNetworkAccess('external') . '/plugins/meteoville/core/php/jeeMeteovilleSkill.php?apikey=' . jeedom::getApiKey('meteoville'); ?>">
-      </div>
-    </div>
     <legend></legend>
     <div class="form-group">
       <div class="col-sm-10 col-sm-offset-1">
