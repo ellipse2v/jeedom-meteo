@@ -241,47 +241,9 @@ sur la commande `Vigilance Météo-France` (par exemple `>= 3`) ou `Rafales max 
 
 ## Skill Alexa « Ma météo »
 
-Une skill Alexa privée, gratuite et hébergée par Amazon, lit le bulletin du plugin. Sur un Echo Show, elle affiche
-aussi une carte : l'heure actuelle, les 8 prochaines heures et les 5 prochains jours. Le code est dans le dossier
-`alexa-skill/` du dépôt.
-
-- « Alexa, ouvre ma météo » : la météo du jour.
-- « Alexa, demande à ma météo pour demain » : la météo de demain.
-
-La skill reste en mode développement : elle n'est pas publiée et ne marche que sur les Echo du compte Amazon qui l'a
-créée.
-
-### 1. Côté Jeedom
-
-1. Dans **Plugins → Gestion des plugins → Météo ville → Configuration**, choisissez la **ville lue par la skill**,
-   puis copiez l'**adresse à mettre dans la skill**. Cette adresse contient la clé API du plugin : ne la partagez pas.
-2. Amazon doit pouvoir joindre cette adresse depuis Internet en HTTPS. Si Jeedom est derrière un reverse proxy,
-   publiez uniquement ce chemin, par exemple avec nginx :
-
-   ```nginx
-   location = /plugins/meteoville/core/php/jeeMeteovilleSkill.php {
-       proxy_pass http://ADRESSE_DE_JEEDOM;
-       proxy_set_header Host $host;
-   }
-   ```
-
-   Avec l'adresse publique, vérifiez depuis un téléphone en 4G que la page affiche du JSON.
-
-### 2. Créer la skill (une fois)
-
-1. Sur [developer.amazon.com/alexa/console/ask](https://developer.amazon.com/alexa/console/ask), connectez-vous avec le
-   compte Amazon de vos Echo, puis cliquez sur **Create Skill**. Nom : `Ma météo`, langue **French (FR)**, type
-   **Other → Custom**, hébergement **Alexa-hosted (Node.js)**, modèle **Start from scratch**.
-2. Onglet **Build → Interaction Model → JSON Editor** : collez `alexa-skill/skill-package/interactionModels/custom/fr-FR.json`,
-   puis **Save** et **Build skill**.
-3. **Build → Interfaces** : activez **Alexa Presentation Language** (cochez au moins Echo Show), puis **Save**.
-4. Onglet **Code** : remplacez `index.js` et `package.json` par ceux de `alexa-skill/lambda/`, puis ajoutez
-   `weather.js` et `apl/meteo.json`. Créez enfin `config.js` à partir de `config.example.js`, avec l'adresse copiée dans
-   Jeedom. Cliquez sur **Deploy**.
-5. Onglet **Test** : choisissez **Development**, puis écrivez « ouvre ma météo ».
-
-Pour la mettre à jour plus tard, recopiez les fichiers modifiés de `alexa-skill/lambda/` dans l'onglet Code, puis
-cliquez sur Deploy.
+La skill Alexa « Ma météo » (« Alexa, ouvre ma météo ») est dans le dépôt du site,
+[ellipse2v/meteo](https://github.com/ellipse2v/meteo/tree/main/alexa-skill) : elle calcule la météo comme le site,
+sans passer par Jeedom, donc sans rien ouvrir sur Internet chez vous.
 
 ## Ajouter des villes à la liste
 

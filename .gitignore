@@ -2,6 +2,3 @@
 .DS_Store
 *.log
 
-# Alexa skill: holds the Jeedom API key
-alexa-skill/lambda/config.js
-alexa-skill/lambda/node_modules/

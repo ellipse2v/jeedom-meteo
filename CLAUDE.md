@@ -11,6 +11,4 @@ ellipse2v/meteo (`github\meteo`); keep the two consistent when changing the logi
 - `core/config/cities.json` is a copy of the site's file.
 - Test instance:  (docker-compose, container `jeedom-dev`, www mounted at
   `/var/www/html`). Do not break it.
-- `alexa-skill/`: Alexa skill « Ma météo » (Node, ask-sdk-core, APL card). It reads
-  `core/php/jeeMeteovilleSkill.php` (API key of the plugin); `lambda/config.js` holds that URL and is never
-  committed. Tests: `node --test test/*.test.js` in `alexa-skill/lambda`.
+- The Alexa skill « Ma météo » lives in ellipse2v/meteo (`alexa-skill/`), not here.

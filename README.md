@@ -27,11 +27,8 @@ forecast gusts above a threshold) sent once per episode. The user documentation 
 
 ## Alexa skill
 
-`alexa-skill/` holds a private Alexa-hosted skill, « Ma météo » (ASK layout: `skill-package/`, `lambda/`). It calls the
-read-only endpoint `core/php/jeeMeteovilleSkill.php?apikey=...` (data built by `meteovilleEngine::skillData`), reads
-the bulletin and renders an APL card on Echo Show. `lambda/config.js` holds the endpoint URL with the plugin API key and
-is not committed. Tests: `cd alexa-skill/lambda && node --test test/*.test.js`. Setup steps (French):
-[docs/fr_FR/index.md](docs/fr_FR/index.md#skill-alexa--ma-météo-).
+The Alexa skill « Ma météo » lives in the site repository (ellipse2v/meteo, `alexa-skill/`): it computes the forecast
+with the site's own modules, so it needs no access to Jeedom.
 
 ## Tests
 

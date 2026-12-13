@@ -884,43 +884,6 @@ class meteovilleEngine {
     return array('hours' => $hours, 'days' => array_slice($days, 0, $nDays), 'long' => array_slice($days, 0, $nLong));
   }
 
-  /** Text read aloud by the Alexa skill: the bulletin without emoji nor line breaks. */
-  public static function speechText($text) {
-    $t = preg_replace('/[\x{1F000}-\x{1FAFF}\x{2600}-\x{27BF}\x{2B00}-\x{2BFF}\x{FE0F}\x{200D}]/u', '', (string) $text);
-    $t = preg_replace('/\s*\n+\s*/', '. ', trim($t));
-    $t = preg_replace('/\.\s*\./', '.', $t);
-    return trim(preg_replace('/[ \t]+/', ' ', $t));
-  }
-
-  /** Data of the Alexa skill « Ma météo » (Echo Show card + speech) from the widget data and the bulletins. */
-  public static function skillData($widget, $today, $tomorrow, $nHours = 8) {
-    if (!is_array($widget) || empty($widget['hours'])) return null;
-    $now = $widget['hours'][0];
-    $d0 = isset($widget['days'][0]) ? $widget['days'][0] : null;
-    $hours = array();
-    foreach (array_slice($widget['hours'], 1, $nHours) as $h) {
-      $hours[] = array('h' => $h['h'] . 'h', 't' => self::fmtTemp($h['t']), 'emoji' => self::codeEmoji($h['code'], (bool) $h['day']),
-        'rain' => $h['prob'] !== null && $h['prob'] >= 20 ? $h['prob'] . ' %' : '');
-    }
-    $days = array();
-    foreach ($widget['days'] as $d) {
-      $days[] = array('label' => $d['label'], 'emoji' => self::codeEmoji($d['code'], true), 'cond' => self::codeLabel($d['code']), 'tmax' => self::fmtTemp($d['tmax']),
-        'tmin' => self::fmtTemp($d['tmin']), 'rain' => $d['rain'] !== null && $d['rain'] >= 0.5 ? self::fmtNum($d['rain']) . ' mm' : '');
-    }
-    return array(
-      'city' => isset($widget['city']) ? $widget['city'] : '',
-      'updated' => isset($widget['updated']) ? $widget['updated'] : '',
-      'now' => array(
-        't' => self::fmtTemp($now['t']), 'emoji' => self::codeEmoji($now['code'], (bool) $now['day']), 'label' => self::codeLabel($now['code']),
-        'wind' => $now['wind'] !== null ? $now['wind'] . ' km/h' . ($now['dir'] ? ' ' . $now['dir'] : '') : '',
-        'range' => $d0 ? self::fmtTemp($d0['tmin']) . ' / ' . self::fmtTemp($d0['tmax']) : '',
-      ),
-      'hours' => $hours,
-      'days' => $days,
-      'speech' => array('today' => self::speechText($today), 'tomorrow' => self::speechText($tomorrow)),
-    );
-  }
-
   /** Values of the info commands. */
   public static function summary($forecast, $nowKey) {
     $h = $forecast['hourly'];
