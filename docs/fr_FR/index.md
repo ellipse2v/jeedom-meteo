@@ -114,6 +114,8 @@ Sur un design avec le style personnalisé `jd-meteo-*`, en carte complète puis 
 | Humidité, Nébulosité | numérique, % | |
 | Vent, Rafales, Direction du vent | numérique | km/h, degrés ; « Direction du vent (texte) » : N, NE, E… |
 | Pluie (heure), Probabilité de pluie | numérique | mm, % |
+| Pluie heure suivante | numérique, mm | Pluie prévue dans l'heure qui vient (historisée) |
+| Pluie 24 h passées | numérique, mm | Cumul des 24 dernières heures selon le modèle, pas un pluviomètre (historisée) |
 | Min / Max / Pluie / Probabilité pluie / Vent max / Rafales max / Conditions aujourd'hui | | Journée en cours |
 | Les mêmes pour demain | | |
 | Fiabilité demain | texte | Bonne, Moyenne ou Faible (ensemble ECMWF) |

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5 (2026-12-13)
+
+- Commandes « Pluie heure suivante » et « Pluie 24 h passées » (en mm, historisées), par exemple pour un scénario d'arrosage. La prévision demande aussi la veille à Open-Meteo pour le cumul sur 24 h.
+
 ## 1.4 (2026-12-03)
 
 - Humidité et pression du capteur local : correction de l'humidité prévue, risque de brouillard ou de gelée blanche, pression au niveau de la mer, tendance sur 3 h et alerte de chute rapide.
