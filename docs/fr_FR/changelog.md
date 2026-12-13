@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6 (2026-12-13)
+
+- Skill Alexa « Ma météo » (dossier `alexa-skill/`) : « Alexa, ouvre ma météo » lit le bulletin du jour et affiche une carte sur Echo Show (maintenant, heures, jours) ; « … pour demain » pour le lendemain. Point d'accès en lecture seule `core/php/jeeMeteovilleSkill.php` protégé par la clé API du plugin ; ville et adresse dans la configuration du plugin.
+
 ## 1.5 (2026-12-13)
 
 - Commandes « Pluie heure suivante » et « Pluie 24 h passées » (en mm, historisées), par exemple pour un scénario d'arrosage. La prévision demande aussi la veille à Open-Meteo pour le cumul sur 24 h.
