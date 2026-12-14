@@ -27,6 +27,7 @@ class meteoville extends eqLogic {
   const SENSOR_DAYS = 30;         // history of the local sensor used for the scores
   const NEAREST_TTL = 604800;     // nearest stations and data.gouv.fr resource ids: 7 days
   const FRESH_SECONDS = 600;      // a forecast younger than this is reused before sending
+  const STALE_SECONDS = 7200;     // a failed refresh is only an error once the data is older than this
   const VIGILANCE_TTL = 1500;     // vigilance map shared by every equipment: 25 min
   const ALERT_MEMORY = 345600;    // an alert already sent is not sent again for 4 days
 
@@ -109,7 +110,10 @@ class meteoville extends eqLogic {
       try {
         $eq->refreshWeather();
       } catch (Exception $e) {
-        log::add(__CLASS__, 'error', $eq->getHumanName() . ' : ' . $e->getMessage());
+        // a busy Open-Meteo (HTTP 503) is common and already retried: the values on screen stay valid, so
+        // only raise an error (Jeedom message centre) once the data is older than STALE_SECONDS
+        $level = $eq->dataAge() > self::STALE_SECONDS ? 'error' : 'warning';
+        log::add(__CLASS__, $level, $eq->getHumanName() . ' : ' . $e->getMessage());
       }
     }
   }
@@ -490,9 +494,22 @@ class meteoville extends eqLogic {
     return array($forecast, $station, $nowKey);
   }
 
+  /** Seconds since the last successful refresh. */
+  public function dataAge() {
+    return time() - (int) $this->getCache('lastRefresh', 0);
+  }
+
   /** Current text of a bulletin: 'auto', 'today' or 'tomorrow' (refreshed first if older than 10 min). */
   public function bulletinText($mode = null) {
-    if (time() - (int) $this->getCache('lastRefresh', 0) > self::FRESH_SECONDS) $this->refreshWeather();
+    if ($this->dataAge() > self::FRESH_SECONDS) {
+      try {
+        $this->refreshWeather();
+      } catch (Exception $e) {
+        // Open-Meteo busy: send the last bulletin if it is recent enough rather than nothing
+        if ($this->dataAge() > self::STALE_SECONDS) throw $e;
+        log::add(__CLASS__, 'warning', $this->getHumanName() . ' : ' . $e->getMessage() . ' ; bulletin de ' . date('H:i', (int) $this->getCache('lastRefresh', 0)) . ' utilisé');
+      }
+    }
     if ($mode === null || $mode === '') $mode = $this->getConfiguration('send_mode', 'auto');
     $logicalId = $mode === 'today' ? 'bulletin_today' : ($mode === 'tomorrow' ? 'bulletin_tomorrow' : 'bulletin');
     $cmd = $this->getCmd('info', $logicalId);

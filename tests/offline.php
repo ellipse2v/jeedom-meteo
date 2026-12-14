@@ -283,5 +283,28 @@ $tb = meteovilleEngine::bulletin($fc, $nowKey, $opts + array('mode' => 'tomorrow
 check('tomorrow bulletin shows reliability', strpos($tb, 'fiabilité moyenne') !== false);
 check('evening bulletin skips today', strpos($evening, "Aujourd'hui") === false && strpos($evening, 'Demain') !== false);
 
+// transient Open-Meteo errors (503 "service overloaded") are retried, others are not
+$tries = 0;
+$busy = new meteovilleEngine(function ($url) use (&$tries) {
+  $tries++;
+  if ($tries < 3) throw new Exception('api.open-meteo.com : HTTP 503 The service is overloaded', 503);
+  throw new Exception('stop', 400);
+});
+$busy->retryDelays = array(0, 0);
+try { $busy->fetchForecast($city, 3); } catch (Exception $e) {}
+check('503 retried twice, then the next error is thrown', $tries === 3 && isset($e) && $e->getMessage() === 'stop');
+$tries = 0;
+$busy = new meteovilleEngine(function ($url) use (&$tries) { $tries++; throw new Exception('api.open-meteo.com : HTTP 400', 400); });
+$busy->retryDelays = array(0, 0);
+try { $busy->fetchForecast($city, 3); } catch (Exception $e) {}
+check('400 not retried', $tries === 1);
+$tries = 0;
+$busy = new meteovilleEngine(function ($url) use (&$tries) { $tries++; throw new Exception('api.open-meteo.com : HTTP 503', 503); });
+$busy->retryDelays = array(0, 0);
+try { $busy->fetchForecast($city, 3); } catch (Exception $e) {}
+check('503 three times: gives up after 3 attempts', $tries === 3 && $e->getCode() === 503);
+check('transient codes', meteovilleEngine::isTransient(new Exception('', 0)) && meteovilleEngine::isTransient(new Exception('', 429))
+  && !meteovilleEngine::isTransient(new Exception('', 404)) && !meteovilleEngine::isTransient(new Exception('', 1)));
+
 echo $fails ? "\n$fails test(s) en échec\n" : "\nTous les tests passent\n";
 exit($fails ? 1 : 0);

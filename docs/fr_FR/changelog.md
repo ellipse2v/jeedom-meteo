@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.8 (2026-12-14)
+
+- Open-Meteo surchargé (« HTTP 503 The service is overloaded ») : la requête est retentée deux fois (après 5 s puis 20 s). Si elle échoue encore, le rafraîchissement n'est plus qu'un avertissement tant que les données ont moins de 2 h ; il redevient une erreur (centre de messages) au-delà. L'envoi programmé du bulletin utilise alors le dernier bulletin s'il a moins de 2 h.
+
 ## 1.7 (2026-12-13)
 
 - La skill Alexa « Ma météo » quitte le plugin : elle est maintenant dans le dépôt du site (ellipse2v/meteo) et calcule la météo elle-même. Le point d'accès `core/php/jeeMeteovilleSkill.php` et la section « Skill Alexa » de la configuration sont supprimés : si vous aviez publié ce chemin sur Internet (nginx), retirez-le.
