@@ -118,18 +118,39 @@ class meteovilleEngine {
     $err = curl_error($ch);
     curl_close($ch);
     $host = parse_url($url, PHP_URL_HOST);
-    if ($body === false) throw new Exception($host . ' : ' . $err);
+    // the exception code is the HTTP status (0 for a network error): get() retries the transient ones
+    if ($body === false) throw new Exception($host . ' : ' . $err, 0);
     $json = json_decode($body, true);
     if ($code < 200 || $code >= 300) {
       $reason = is_array($json) && isset($json['reason']) ? ' ' . $json['reason'] : '';
-      throw new Exception($host . ' : HTTP ' . $code . $reason);
+      throw new Exception($host . ' : HTTP ' . $code . $reason, $code);
     }
-    if (!is_array($json)) throw new Exception($host . ' : réponse JSON invalide');
+    if (!is_array($json)) throw new Exception($host . ' : réponse JSON invalide', 1);
     return $json;
   }
 
+  /** Pauses (seconds) before each new attempt after a transient error (Open-Meteo answers 503 when busy). */
+  public $retryDelays = array(5, 20);
+
+  /** True for errors worth retrying: network failure, 429 (rate limit) and 5xx. Only Open-Meteo is retried:
+   * the station and vigilance sources are optional and already fall back. */
+  public static function isTransient(Exception $e) {
+    $code = (int) $e->getCode();
+    return $code === 0 || $code === 429 || $code >= 500;
+  }
+
   private function get($url, $headers = array()) {
-    return $headers ? call_user_func($this->http, $url, $headers) : call_user_func($this->http, $url);
+    $attempt = 0;
+    while (true) {
+      try {
+        return $headers ? call_user_func($this->http, $url, $headers) : call_user_func($this->http, $url);
+      } catch (Exception $e) {
+        $retry = self::isTransient($e) && strpos((string) parse_url($url, PHP_URL_HOST), 'open-meteo.com') !== false;
+        if (!$retry || $attempt >= count($this->retryDelays)) throw $e;
+        if ($this->retryDelays[$attempt] > 0) sleep($this->retryDelays[$attempt]);
+        $attempt++;
+      }
+    }
   }
 
   private static function query($params) {
